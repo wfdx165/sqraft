@@ -14,10 +14,10 @@
 
 ### [⬇ 최신 버전 다운로드](https://github.com/wfdx165/sqraft/releases/latest)
 
-- **macOS 11.7 이상(0.1.2부터) · Apple Silicon** · 약 120 MB · `Sqraft-<버전>-arm64.dmg`
-- **macOS 11.7 이상(0.1.2부터) · Intel** · 약 120 MB · `Sqraft-<버전>-x64.dmg`
-- **Windows · x64** · 약 100 MB · 미서명
-- Releases 페이지의 **Assets**에서 Mac에 맞는 `.dmg`(`arm64` / `x64`) 또는 `Sqraft-Setup-<버전>.exe`를 선택하세요. 해당 `.zip`은 macOS 자동 업데이트가 내려받는 패키지입니다
+- **macOS 11.7 이상(0.1.2부터) · Apple Silicon** · 약 120 MB · `Sqraft-<버전>-macos-arm64.dmg`
+- **macOS 11.7 이상(0.1.2부터) · Intel** · 약 120 MB · `Sqraft-<버전>-macos-x64.dmg`
+- **Windows · x64** · 약 100 MB · 미서명 · `Sqraft-<버전>-windows-x64-setup.exe`
+- Releases 페이지의 **Assets**에서 Mac에 맞는 `.dmg`(`arm64` / `x64`) 또는 Windows 설치 프로그램을 선택하세요. 해당 `macos` `.zip`은 macOS 자동 업데이트가 내려받는 패키지입니다
 - Windows는 Windows 10 22H2 이상 또는 Windows 11(x64)이 필요합니다. Linux는 지원하지 않습니다
 - 이전 버전과 업데이트 내용은 [Releases](https://github.com/wfdx165/sqraft/releases)에서 확인할 수 있습니다
 
@@ -33,7 +33,7 @@
 
 ### Windows
 
-1. `Sqraft-Setup-<버전>.exe`를 실행합니다. 설치 프로그램이 서명되지 않아 SmartScreen이 경고합니다. **추가 정보 → 실행**을 선택하세요
+1. `Sqraft-<버전>-windows-x64-setup.exe`를 실행합니다. 설치 프로그램이 서명되지 않아 SmartScreen이 경고합니다. **추가 정보 → 실행**을 선택하세요
 2. 마법사에서 설치 폴더를 바꿀 수 있습니다. 기본값은 현재 사용자 설치이며 관리자 권한이 필요 없습니다. 시작 메뉴와 바탕 화면에 바로 가기가 만들어지며, 바탕 화면 것이 필요 없으면 삭제하면 됩니다
 3. `.sqraft` 파일을 두 번 클릭하면 Sqraft로 열립니다
 4. 업데이트는 수동입니다. 새 버전이 있으면 **다운로드** 칩이 나타나 Releases 페이지를 엽니다. 앱을 제거해도 데이터는 `%APPDATA%\Sqraft`에 남습니다

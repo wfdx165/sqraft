@@ -23,14 +23,17 @@ import { installPathsOf, resolveInstallSupport, signingTeamOf, spawnInstallerSyn
 import { releasePageUrl } from "./links";
 import { t } from "../i18n";
 import { reconcileOnStart } from "./reconcile";
-import { isTrustedUpdateUrl, parseLatest, UpdateManifestError } from "./protocol";
+import { isTrustedUpdateUrl, latestManifestUrl, parseLatest, UpdateManifestError } from "./protocol";
+import { requestBytes } from "../net/client";
+import { classifyNetworkError, errorChainText, networkErrorKey, proxyHintOf } from "../net/config";
+import { proxySource } from "../net/proxy";
 // 发布仓库的唯一真源：`scripts/release.mjs` 读同一份配置，避免脚本和客户端指向不同仓库
 import updateConfig from "../../../update.config.json";
 import type { UpdateAsset } from "./protocol";
 
 export const UPDATE_REPO = updateConfig.repo;
 
-const LATEST_URL = `https://github.com/${UPDATE_REPO}/releases/latest/download/latest.json`;
+const LATEST_URL = latestManifestUrl(UPDATE_REPO);
 /** 启动后延迟检查：不和窗口首帧、MCP 启动抢资源 */
 const CHECK_DELAY_MS = 5_000;
 /** 系统唤醒后补查的延迟：等网络栈与代理恢复，别在刚醒来的瞬间就超时 */
@@ -53,6 +56,7 @@ let state: UpdateState = {
   readyAt: null,
   supported: false,
   autoDownload: true,
+  proxyHint: false,
 };
 
 let support: InstallSupport = { mode: "none", reason: "", appPath: null };
@@ -115,15 +119,17 @@ async function zipPresent(): Promise<boolean> {
 }
 
 async function fetchLatest(): Promise<unknown> {
-  const response = await fetch(LATEST_URL, {
-    redirect: "follow",
+  // 必须走 net 栈（main/net/client.ts）：主进程的全局 fetch 不认系统代理与 setProxy
+  const response = await requestBytes(LATEST_URL, {
+    policy: isTrustedUpdateUrl,
     signal: AbortSignal.timeout(20_000),
     headers: { accept: "application/json" },
+    maxBytes: 1_000_000,
   });
-  if (!response.ok) throw new Error(t("update.checkHttp", { status: response.status }));
-  // 自动跟随之后再看终点：只有 GitHub 自家域名可以承载元数据
-  if (!isTrustedUpdateUrl(response.url)) throw new Error(t("update.untrustedMeta"));
-  return response.json();
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(t("update.checkHttp", { status: response.status }));
+  }
+  return JSON.parse(new TextDecoder().decode(response.bytes));
 }
 
 async function downloadUpdate(version: string, asset: UpdateAsset): Promise<void> {
@@ -181,7 +187,7 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
   const started = Date.now();
   // 轮询对齐用：失败不写 lastCheckAt，但下一次尝试也不能立刻重来
   lastAttemptAt = started;
-  publish({ phase: "checking", message: null, progress: 0 });
+  publish({ phase: "checking", message: null, progress: 0, proxyHint: false });
   try {
     const manifest = parseLatest(await fetchLatest());
     await patchUpdatePreferences({ lastCheckAt: Date.now() }).catch(() => undefined);
@@ -265,10 +271,22 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
     logApp("info", "update: ready", { version: plan.version, cause, ms: Date.now() - started });
     return state;
   } catch (error) {
-    const message = messageOf(error);
-    logApp(manual ? "warn" : "info", "update: check failed", { cause, error: message, ms: Date.now() - started });
-    // 自动检查失败对用户不可见；手动检查必须给出原因
-    if (manual) return publish({ phase: "error", message, minOS: null });
+    const detail = messageOf(error);
+    const kind = classifyNetworkError(error);
+    // 手动检查失败要把真实原因留在日志里：fetch / Chromium 的原因几乎都在 cause 链上
+    logApp(manual ? "warn" : "info", "update: check failed", {
+      cause,
+      // UpdateManifestError 的 message 是文案 key，没有 cause 链，按 kind 记成 other
+      kind,
+      error: errorChainText(error),
+      proxySource: proxySource(),
+      ms: Date.now() - started,
+    });
+    // 给用户一句人话再附上原文：`net::ERR_PROXY_CONNECTION_FAILED` 不该直接端到界面上
+    const message =
+      kind === "other" ? detail : t("update.errorDetail", { reason: t(networkErrorKey(kind)), detail });
+    // 自动检查失败对用户不可见；手动检查必须给出原因，并判断要不要提示去改代理
+    if (manual) return publish({ phase: "error", message, proxyHint: proxyHintOf(kind, proxySource()), minOS: null });
     return publish({ phase: "idle", message: null, minOS: null });
   }
 }

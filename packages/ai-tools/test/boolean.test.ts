@@ -109,7 +109,7 @@ describe("AI 工具：boolean_op / convert_to_path", () => {
     const names = tools.map((tool) => tool.name);
     expect(names).toContain("boolean_op");
     expect(names).toContain("convert_to_path");
-    expect(names).toHaveLength(36);
+    expect(names).toHaveLength(38);
   });
 
   it("并集：返回 styleFrom / mergedStyles / anchorCount，操作数被删除", async () => {

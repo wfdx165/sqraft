@@ -13,10 +13,10 @@ const brand = {
 };
 
 const tokens: Record<string, TokenEntry> = {
-  "gradient/brand": { type: "gradient", value: brand },
-  "color/a": { type: "color", value: "#6366f1" },
-  "size/md": { type: "number", value: 16 },
-  "gradient/broken": { type: "gradient", value: "oops" as never },
+  "gradient/brand": { type: "gradient", values: { light: brand  } },
+  "color/a": { type: "color", values: { light: "#6366f1"  } },
+  "size/md": { type: "number", values: { light: 16  } },
+  "gradient/broken": { type: "gradient", values: { light: "oops" as never  } },
 };
 
 describe("检查器渐变来源判定", () => {

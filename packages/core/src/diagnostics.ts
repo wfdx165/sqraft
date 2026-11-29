@@ -9,6 +9,7 @@
 
 import {
   resolvePaint,
+  resolveTokenValue,
   worldQuad,
   type DocNode,
   type DocState,
@@ -26,6 +27,7 @@ export type DiagnosticCode =
   | "TEXT_OVERFLOW"
   | "TOKEN_MISSING"
   | "TOKEN_TYPE"
+  | "TOKEN_ALIAS_CYCLE"
   | "OUTSIDE_PARENT";
 
 export interface Diagnostic {
@@ -233,14 +235,32 @@ export function diagnose(doc: DocState, roots: NodeId[], options: DiagnoseOption
       }
     }
 
-    if (want("TOKEN_MISSING")) {
+    // Token 引用：不存在、别名断链、别名成环（ADR-0042）。三种都画出洋红，必须各有说法。
+    if (want("TOKEN_MISSING") || want("TOKEN_ALIAS_CYCLE")) {
       for (const path of tokenPathsOfNode(node)) {
-        if (doc.tokens[path]) continue;
+        const resolved = resolveTokenValue(doc, path);
+        if (resolved.kind === "cycle") {
+          if (
+            want("TOKEN_ALIAS_CYCLE") &&
+            !emit({
+              ...baseOf(node),
+              code: "TOKEN_ALIAS_CYCLE",
+              message: `Token "${path}" has a circular or too-deep alias chain (${resolved.chain.join(" → ")}).`,
+              hint: "Point the alias at a token holding a concrete value, and keep chains to 8 links or fewer.",
+            })
+          ) {
+            return false;
+          }
+          continue;
+        }
+        if (resolved.kind !== "missing") continue;
+        if (!want("TOKEN_MISSING")) continue;
+        const chain = resolved.chain.length > 0 ? ` (alias chain: ${[...resolved.chain, resolved.at].join(" → ")})` : "";
         if (
           !emit({
             ...baseOf(node),
             code: "TOKEN_MISSING",
-            message: `Token "${path}" is not defined.`,
+            message: `Token "${path}" is not defined.${chain}`,
             hint: "Use get_tokens to list defined tokens, or replace the reference with a literal value.",
           })
         ) {

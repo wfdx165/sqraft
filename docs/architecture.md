@@ -43,7 +43,7 @@ packages/core/src/
 ├── model/        节点类型、文档结构、树不变量
 ├── command/      命令定义、应用器、事务、撤销栈
 ├── layout/       自动布局求解器（纯函数）
-├── token/        Token 集合、模式、引用解析
+├── token/        Token 集合、主题解析、引用解析
 └── component/    组件/实例、属性模型、覆盖
 
 packages/render/src/
@@ -239,7 +239,7 @@ interface RenderBackend {
 
 ## 8. Token 系统
 
-- Token：`{ path: "color/primary" | "spacing/md", type: "color" | "number", value }` —— 单一取值，不引入模式/主题维度（见 ADR-0006）；
+- Token：`{ path: "color/primary" | "spacing/md", type: "color" | "number" | "gradient", values: { light, dark? } }` —— 颜色与渐变带两列取值，`dark` 缺省回退 `light`；数值 Token 只有 `light` 一列（ADR-0042）；
 - 节点存**引用**、使用时解析（ADR-0028）：
   - 颜色：`style.fill.token` / `style.stroke.token` / 阴影 `color.token`；
   - 数值：`fontSizeToken`、`lineHeightToken`、`letterSpacingToken`、`paragraphSpacingToken`、`strokeWidthToken`、逐角 `cornerRadiusTokens`、`layout.gapToken` / `crossGapToken` / 逐边 `paddingTokens`。
@@ -247,7 +247,9 @@ interface RenderBackend {
 - **改名是原子命令**（`token.rename from → to`）：一次 apply 内搬条目并重写所有节点的颜色引用**与数值引用**（style / layout），**同时改写实例覆盖表**（`instance.overrides[key].style` / `.layout`——它是另一份持久化差异，漏掉的话下一次组件同步会把旧路径写回克隆节点），只占一步撤销；源不存在或目标重名直接抛错，不做静默 no-op；
 - **删除**（`token.delete`，MCP 侧是 `delete_token` 的 `detach`）：有引用时先把引用冻结成当前取值的字面量再删（数值引用逐角/逐边只冻结对应项），仍是同一条撤销；实例覆盖由 `recordOverrides` 按克隆节点的新 style 重算，天然自愈；
 - **检查器**：颜色走填充/描边下拉；数值字段旁有 Token 按钮（`TokenLink`）打开 `TokenPicker`（只列数值 Token）。统一圆角/内边距的按钮一次绑四角/四边，分角/分边各自独立；手改字面量自动解绑对应槽位。
-- 导出：W3C DTCG 格式 JSON + 一键生成 CSS 变量；
+- **主题**：文档 `defaultTheme`（落盘、可撤销）+ 每标签 `ui.previewTheme`（不落盘、不进撤销栈）+ 页面 / 画板 `node.themeMode`（缺席即继承，就近祖先胜出；组件母版不带，实例跟渲染位置）。上下文在 `drawDocument` 的深度优先遍历里随递归下传，**禁止**逐节点向上找祖先；`themeOf()` 只服务检查器、诊断、`screenshot(format:"text")` 这类一次性查询。导出、缩略图、演示各按本表的「导出跟随什么」取主题（`docs/specs/token-themes.md` §9）；
+- **别名**：值可以是 `{ alias: "color/neutral/900" }`，严格同类型、逐模式独立、链深 ≤ 8，成环或超深写入即拒，读取层按断链处理（洋红 + `TOKEN_ALIAS_CYCLE`）。删除仍被别名的 Token 直接拒绝并列出引用者，`token.rename` 在同事务里重写别名目标；
+- **体检**：`audit_props`（只读盘点散落值）/ `replace_props`（批量归一，一次撤销步），工具数 36 → 38（`docs/specs/design-audit.md`）；
 - **Agent 纪律**：颜色与数值都可以引用 Token，也可以给字面量；两者同时出现时 Token 优先（ADR-0024）。
 
 ## 9. 文本与字体
@@ -317,7 +319,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 | `read_document` | 读 | 作用域读取：`scope=page`（默认，当前页）/ `subtree` / `document`，配 `depth`（默认 1）与 `limit`（默认 200 / 上限 1000）；`nodes` 是先序扁平数组（每条带相对 `depth`），被截断时 `truncated` + hint。组件母版是文档根：`document` 只给摘要，看内部用 `scope=subtree`（`includeComponentTrees` 已弃用） |
 | `search_nodes` | 读 | 按 `name` / `text` / `type` / `fillToken` / `strokeToken` / `componentId` 过滤（AND，至少一个），返回轻量命中行（id + 名称链 + 命中摘要），不返回子树与坐标 |
 | `get_selection` | 读 | 画布当前选区：`activePageId`（当前活动页，不代表选区所属页面）+ 每个选中节点的 id / 名字 / 类型 / 世界坐标 / 尺寸；空选区给 hint。改还是走显式 `nodeId` |
-| `get_tokens` | 读 | Token 集合与取值；没有 Token 时返回空表 |
+| `get_tokens` | 读 | Token 集合与取值（每条 `value` + `darkValue?`）；没有 Token 时返回空表 |
 | `define_token` | 写 | 新增/覆盖 Token（颜色接受 #hex 3/6/8 位、rgb/rgba；不能改类型） |
 | `rename_token` | 写 | 重命名 Token，fill / stroke / 阴影颜色引用随动 |
 | `delete_token` | 写 | 删除 Token。仍被节点引用时默认拒绝；`detach=true` 把引用冻结成当前取值的字面量再删（视觉不变，一条撤销） |
@@ -383,10 +385,11 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 - **文件**：主进程负责系统对话框、字节搬运、原子写与 mtime 比对；`.sqraft` 的序列化/解析/迁移只在渲染层。全手动保存，无自动写回、无崩溃恢复。另存为在写盘**之前**比对其它标签已占用的路径（`samePath`，macOS / Windows 忽略大小写）：命中就返回 `conflict`、不改文件，避免两个标签指向同一份稿、互相覆盖。
 - **窗口**：单窗口多标签（Home + 文档标签，ADR-0041）；**每次启动把窗口铺满它上次所在那块屏的工作区**（不是 macOS 全屏模式，菜单栏与 Dock 仍在）；`⌘W` 关闭当前标签、在 Home 上等于关窗，`⌘Q` 退出；多个脏标签时关窗/退出用一个聚合对话框（保存全部 / 全部不保存 / 取消），`CloseGuard` 的上报是 `{ anyDirty, activeName, activeDirty }`；单实例转发打开请求；窗口位置与最近列表存 `userData/preferences.json`。macOS 用 `hiddenInset` 标题栏（左上红绿灯 + 58px 留白 + 拖拽条）；Windows 用系统默认标题栏、菜单栏常显，应用内不留那段留白（ADR-0033），顶部模块在 Windows 上直接从 12px 起。快捷键在 Windows 上显示为 `Ctrl+Shift+Z` 形式，内部存储仍是同一套规范串。
 - **欢迎页（Home 标签）**：常驻标签栏第 1 位、不可关闭（ADR-0041）；一张居中的玻璃卡分左右两栏。左栏是文档入口——品牌、新建 / 打开（带快捷键提示）、**最近 6 条（3×2，带当前活动页封面与相对时间，按文件修改时间排序，可两步清空）**、三个示例卡；右栏是 agent 接入——服务状态（监听中 / 在线会话数）、工具数、可复制的 endpoint、已检测客户端、三条提示词（未接入时作为「接入后可以这样用」的预览，复制始终可用）与设置深层链接。封面在保存 / 打开时由渲染层画成 480×300，主进程按「路径 + mtime」缓存在 `userData/thumbnails/`，旧文件打开后补一张，外部改过或已被移动的文件显示占位 / 置灰。三态（未启动 / 等待接入 / 已连接）见 ADR-0021 与 ADR-0026。
+- **出网**（ADR-0050）：主进程的外网请求只有两条实现路径——`main/net/client.ts`（`net.request`，Chromium 栈，跟随系统代理 / `setProxy`）与 `main/image-cache.ts`（同样是 `net.request`，带逐跳主机校验）。主进程全局 `fetch` 是 Node/undici，**不经过任何代理设置**，0.1.3 起更新器已从 `fetch` 迁走；新增出网点不要再用全局 `fetch`。代理是 `session.defaultSession.setProxy()` 的一处配置（设置 → 网络：跟随系统 / 直连 / 手动 http·https·socks5，环境变量仅作最低优先级），改设置立即生效、不打断在途下载、绝不自动回退；密码用 `safeStorage` 加密后存 `preferences.json` 的 `network` 段，`login` 事件只应答配置里的那台代理；系统代理由 `net/system-proxy.ts` 只读探测（Windows WinINET 注册表 / macOS `scutil --proxy`），仅用于界面展示。
 - **菜单与快捷键**：系统级动作走菜单 role；文档编辑类动作仍由渲染层注册表独占，菜单点击只发送同一个动作 id（ADR-0011 的桌面补充）。
 - **MCP**：主进程协议层 + 本机 Streamable HTTP（`127.0.0.1:<port>`），详见 ADR-0026 与 §12。
 - **更新**（ADR-0029 / ADR-0033 / ADR-0049）：主进程负责检查（`releases/latest/download/latest.json`）：启动后 5 秒尝试查一次（受同一个 4 小时闸门约束，距上次成功不足 4 小时会跳过），运行期每 4 小时轮询、系统唤醒后补查，两次自动检查之间至少隔 4 小时（`CHECK_MIN_INTERVAL_MS`，`lastCheckAt` 只在成功检查后写）；就绪后轮询停链，手动「帮助 → 检查更新…」不受限制。设置里可关闭自动下载（`update.autoDownload`，关闭后只提示、走 `available`）；自动下载会等窗口失焦再开始（最多 30 分钟，期间状态为 `waiting`），7 天提醒同样等失焦再弹。macOS 会按 `process.arch` 下载对应架构的 zip（arm64 / x64）并校验 sha256、退出时用 detached 脚本替换 `.app`；备份 + 启动标记（60 秒）构成回滚：新版本没跑起来就换回旧包。Windows **只提示**：版本更新时状态置为 `available`，界面给「前往下载」打开 Releases 页面，不下载、不安装。清单可选 `minOS`（如 `"12.0"`）：0.1.2 起在可安装平台比较当前 macOS 版本，低于它或读不到系统版本时状态为 `incompatible`、不下载，界面提示并要求升级系统；此时「前往下载」打开 Releases 列表而不是 `/latest`（ADR-0049）。渲染层只显示状态、触发重启或打开下载页，不碰文件系统。只承诺 macOS arm64 / x64 的同架构就地更新；清单里没有当前架构的包时退化为「只提示、手动下载」（macOS 包自 2026-11 起用 Developer ID 签名并通过 Apple 公证，见 ADR-0034；替换脚本落位前校验新包签名与 Team）；只读位置（dmg 挂载点）提前拒绝。
-- **打包**（ADR-0033）：electron-builder，`appId com.yjsoft.sqraft`；asar 打包，没有需要放到 asar 外的可执行文件。macOS 出 arm64 与 x64 各一套 dmg + zip（zip 供自动更新，命名带架构）；Windows 出 x64 的 NSIS 安装器（`Sqraft-Setup-<version>.exe`，per-user、可改目录、四语安装器、关联 `.sqraft`、卸载保留用户数据）。Windows 包必须在 Windows 机器上构建（`pnpm dist` 按宿主平台出包，不交叉构建），`release/` 是上传前的唯一产物收件箱。`verify-pack` 同时支持 `.app` 与 `win-unpacked` 两种布局。Electron 运行时由 electron-builder 自己按架构下载（ADR-0046 删掉了 `electronDist` 复用），源固定为 `electronDownload.mirror` 的 npmmirror——默认的 github.com 在国内不可达，首次出包会卡在下载阶段。
+- **打包**（ADR-0033）：electron-builder，`appId com.yjsoft.sqraft`；asar 打包，没有需要放到 asar 外的可执行文件。macOS 出 arm64 与 x64 各一套 dmg + zip（zip 供自动更新，命名为 `Sqraft-<version>-macos-<arch>.dmg|zip`）；Windows 出 x64 的 NSIS 安装器（`Sqraft-<version>-windows-x64-setup.exe`，per-user、可改目录、四语安装器、关联 `.sqraft`、卸载保留用户数据）。Windows 包必须在 Windows 机器上构建（`pnpm dist` 按宿主平台出包，不交叉构建），`release/` 是上传前的唯一产物收件箱。`verify-pack` 同时支持 `.app` 与 `win-unpacked` 两种布局。Electron 运行时由 electron-builder 自己按架构下载（ADR-0046 删掉了 `electronDist` 复用），源固定为 `electronDownload.mirror` 的 npmmirror——默认的 github.com 在国内不可达，首次出包会卡在下载阶段。
 - **构建期防护**（ADR-0030）：三个入口都 esbuild 压缩、不生成 sourcemap；`dependencies` 必须为空（渲染层与主进程的依赖全在构建期 bundle 进去，成品不含 `node_modules`）；`afterPack` 翻转 Electron fuse（禁 `RunAsNode` / `NODE_OPTIONS` / 调试参数，只允许从 asar 加载）。`scripts/verify-pack.mjs` 在发版链路里断言以上全部成立，不成立就中止。`.sqraft` 仍是明文 zip。
 - **版本与标识**：版本号唯一真源是 `apps/desktop/package.json`（手动修改；`pnpm release` 只读、不接受版本参数）；发版的硬门槛是 `docs/releases/vX.md` 存在且非空，脚本不检查本地分支、工作区或 tag，`latest.json` 也不记录 commit；`appId` 沿用 `com.yjsoft.sqraft`——0.0.2 起已对外使用，改名会让已装用户被 macOS 当成另一个应用，因此保持不变。
 - **界面语言**（ADR-0031）：`zh-CN` / `en-US` / `ja-JP` / `ko-KR`，`auto` 跟随系统（`zh*` / `ja*` / `ko*`，其余英文）+ 设置面板手动覆盖；主进程与渲染层共用 `src/shared/i18n` 的类型化字典，界面文案一律走 `t()`；界面与新建文本按语言切换 CJK 字体栈，日文换行带轻量禁则；日志、MCP 工具描述、README/docs 与更新说明不在本地化范围。核心对用户可触发的错误抛 `AppError`，界面按 code 翻译。

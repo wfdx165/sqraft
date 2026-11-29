@@ -3,7 +3,7 @@
  *
  * 纯函数只负责收集与打分；扫描时机（防抖、当前页 / 全文）在组件里决定。
  */
-import type { DocState, NodeId } from "@sqraft/core";
+import { tokenValueOf, type DocState, type NodeId } from "@sqraft/core";
 import { scoreLabel } from "./palette-search";
 
 export type SourceKind = "page" | "layer" | "token" | "file";
@@ -111,6 +111,6 @@ export function collectTokenItems(doc: DocState): SourceItem[] {
     kind: "token" as const,
     id: path,
     label: path,
-    hint: entry.type === "color" ? String(entry.value) : `${entry.value}`,
+    hint: String(tokenValueOf(entry, "light") ?? ""),
   }));
 }

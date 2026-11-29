@@ -52,6 +52,8 @@ function requestOf(target: Target, scale: number): ExportRequest {
     pageId: target.pageId ?? undefined,
     nodeIds: target.nodeIds,
     scale,
+    // 复制 / 导出选区 = 所见即所得：跟画布（含预览），画板自身的覆盖在遍历里仍然优先
+    theme: ui.theme,
     resolveImage: (assetId) => imageFor(assetId),
     resolveLinkedImage: (url) => linkedImage(url),
     ensureImage: ensureAssetDecoded,

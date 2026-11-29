@@ -10,6 +10,7 @@ import {
   replaceContour,
   resolvePaint,
   scaleVector,
+  themeOf,
   unionRects,
   worldRect,
   type Command,
@@ -511,6 +512,8 @@ function draw() {
 
   backend.beginFrame(vp);
   drawDocument(backend, docStore.doc, {
+    // 画布生效主题：预览优先，其次文档默认；画板 / 页面自身的覆盖在遍历里生效
+    theme: ui.theme,
     hideTextId: textEdit.value?.id,
     hidePathId: pen.vectorDrag?.preview && pen.pathEdit ? pen.pathEdit.id : undefined,
     movePreview,
@@ -569,7 +572,7 @@ function draw() {
     if (frame) {
       drawGradientHandles(ctx, vp, frame, {
         active: gradientGesture.activeHandle(),
-        colorOf: (color) => resolvePaint(docStore.doc, color) ?? "#000000",
+        colorOf: (color) => resolvePaint(docStore.doc, color, themeOf(docStore.doc, ui.selection[0])) ?? "#000000",
       });
     }
   }
@@ -2400,7 +2403,7 @@ onMounted(() => {
   gridCtx = gridCanvasRef.value!.getContext("2d");
   const docCtx = docCanvasRef.value!.getContext("2d");
   if (docCtx) backend = new Canvas2DBackend(docCtx);
-  hooks.getScreenshot = async (region) => {
+  hooks.getScreenshot = async (region, theme) => {
     // 离屏重绘文档，不包含选中框、参考线、插槽占位等 UI 叠加层
     const off = document.createElement("canvas");
     const offCtx = off.getContext("2d");
@@ -2419,7 +2422,8 @@ onMounted(() => {
     const offBackend = new Canvas2DBackend(offCtx);
     offBackend.beginFrame(vp);
     drawDocument(offBackend, docStore.doc, {
-      // 截图与画布同一视口：视口外的根同样不必画
+      // 截图与画布同一视口：视口外的根同样不必画；主题跟画布（含预览），工具可显式覆盖
+      theme: theme ?? ui.theme,
       cull: viewportCull(),
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
@@ -2463,6 +2467,7 @@ onMounted(() => {
       pageId: pageId ?? undefined,
       nodeIds,
       scale: request.scale,
+      theme: ui.theme,
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
       ensureImage: ensureAssetDecoded,
@@ -2498,6 +2503,7 @@ onMounted(() => {
       pageId: pageId ?? undefined,
       nodeIds: request.nodeIds,
       scale: 1,
+      theme: ui.theme,
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
       ensureImage: ensureAssetDecoded,

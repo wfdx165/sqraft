@@ -38,9 +38,12 @@ import {
   isGradientPaint,
   cloneGradientValue,
   tokenPathOf,
+  resolveTokenValue,
   replaceContour,
   scaleFactorsTo,
+  themeOf,
   type Rect,
+  type ThemeMode,
 } from "@sqraft/core";
 import { textSizeOf } from "../text-metrics";
 import { dispatch, docStore, hooks, ui } from "../store";
@@ -501,6 +504,21 @@ function setRotation(e: Event): void {
   applyNodes(() => ({ rotation: value }));
 }
 
+/**
+ * 画板 / 页面的主题（ADR-0042）：空值表示删掉覆盖、回到继承。
+ * 只允许 page / frame —— 与命令层的校验一致，其它节点不显示这一行。
+ */
+function themeModeOf(node: { type: string; themeMode?: ThemeMode } | null | undefined): ThemeMode | "" {
+  if (!node || (node.type !== "page" && node.type !== "frame")) return "";
+  return node.themeMode ?? "";
+}
+
+function setThemeMode(e: Event): void {
+  const raw = (e.target as HTMLSelectElement).value;
+  const value: ThemeMode | undefined = raw === "light" || raw === "dark" ? raw : undefined;
+  applyNodes(() => ({ themeMode: value }));
+}
+
 function setOpacity(e: Event): void {
   const value = numOrNull(e);
   if (value === null) return;
@@ -641,8 +659,26 @@ async function submitGradientToken(kind: "fill" | "stroke"): Promise<void> {
   }
 }
 
+/**
+ * 引用的 Token 有什么问题（断链 / 别名环 / 类型错配）：空串表示没问题。
+ * 检查器只做提示，不拦用户继续编辑。
+ */
+function tokenIssue(path: string | undefined): string {
+  if (!path) return "";
+  const resolved = resolveTokenValue(docStore.doc, path, themeForSelection());
+  if (resolved.kind === "value") return "";
+  if (resolved.kind === "cycle") return t("tokens.aliasCycle");
+  if (resolved.kind === "type") return t("tokens.aliasType", { path });
+  return t("tokens.aliasMissing", { path: resolved.kind === "missing" ? resolved.at : path });
+}
+
+/** 检查器显示的颜色：按选中节点自身生效的主题解析（ADR-0042）。 */
+function themeForSelection(): ThemeMode {
+  return themeOf(docStore.doc, ui.selection[0] ?? null);
+}
+
 function colorOf(paint: Paint | null | undefined): string {
-  const resolved = resolvePaint(docStore.doc, paint) ?? "";
+  const resolved = resolvePaint(docStore.doc, paint, themeForSelection()) ?? "";
   return /^#[0-9a-fA-F]{6,8}$/.test(resolved) ? resolved.slice(0, 7) : "#000000";
 }
 
@@ -682,7 +718,7 @@ function setStroke(e: Event): void {
 }
 
 function resolvedCustom(paint: Paint | null | undefined): string {
-  const resolved = resolvePaint(docStore.doc, paint);
+  const resolved = resolvePaint(docStore.doc, paint, themeForSelection());
   return /^#[0-9a-fA-F]{6,8}$/.test(resolved ?? "") ? (resolved as string) : "#000000";
 }
 
@@ -1561,6 +1597,9 @@ const prototype = usePrototype({ node, multi, lockedChain });
     setNum,
     scrubNodeNumber,
     setRotation,
+    setThemeMode,
+    themeModeOf,
+    tokenIssue,
     setOpacity,
     toggleVisible,
     toggleLock,

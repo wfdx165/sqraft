@@ -20,6 +20,7 @@ import {
   type UpdatePreferences,
   type WindowBounds,
 } from "./preferences";
+import type { StoredNetworkPreferences } from "./net/config";
 import { setRecentFiles } from "./menu";
 
 let recent: string[] = [];
@@ -81,6 +82,16 @@ export async function patchUpdatePreferences(patch: Partial<UpdatePreferences>):
     else (next as Record<string, unknown>)[key] = value;
   }
   preferences = { ...preferences, update: next };
+  await savePreferences(preferencesFile(), preferences);
+}
+
+/** 网络代理偏好：密码字段是 safeStorage 密文，读写都在主进程（ADR-0050）。 */
+export function networkPreferences(): StoredNetworkPreferences {
+  return { ...(preferences.network ?? {}) };
+}
+
+export async function patchNetworkPreferences(next: StoredNetworkPreferences): Promise<void> {
+  preferences = { ...preferences, network: next };
   await savePreferences(preferencesFile(), preferences);
 }
 

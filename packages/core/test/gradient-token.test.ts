@@ -27,8 +27,8 @@ const linear: GradientValue = {
 
 function storeWithGradientToken(): DocStore {
   const store = new DocStore(createDocWithPage());
-  store.doc.tokens["color/a"] = { type: "color", value: "#6366f1" };
-  store.doc.tokens["color/b"] = { type: "color", value: "#a855f7" };
+  store.doc.tokens["color/a"] = { type: "color", values: { light: "#6366f1"  } };
+  store.doc.tokens["color/b"] = { type: "color", values: { light: "#a855f7"  } };
   store.apply({
     type: "token.define",
     params: { path: "gradient/brand", tokenType: "gradient", value: linear },
@@ -101,7 +101,7 @@ describe("渐变 Token：解析", () => {
 
   it("缺失 Token 或把数值 Token 填进填充：洋红示警", () => {
     const store = storeWithGradientToken();
-    store.doc.tokens["size/md"] = { type: "number", value: 16 };
+    store.doc.tokens["size/md"] = { type: "number", values: { light: 16  } };
     expect(resolvePaintSpec(store.doc, { token: "gradient/missing" })).toEqual({ type: "solid", color: "#ff00ff" });
     expect(resolvePaintSpec(store.doc, { token: "size/md" })).toEqual({ type: "solid", color: "#ff00ff" });
     expect(resolvePaint(store.doc, { token: "size/md" })).toBe("#ff00ff");
@@ -109,7 +109,7 @@ describe("渐变 Token：解析", () => {
 
   it("Token 值被手改成脏数据时按缺失处理", () => {
     const store = storeWithGradientToken();
-    store.doc.tokens["gradient/bad"] = { type: "gradient", value: "not a gradient" as never };
+    store.doc.tokens["gradient/bad"] = { type: "gradient", values: { light: "not a gradient" as never  } };
     expect(resolvePaintSpec(store.doc, { token: "gradient/bad" })).toEqual({ type: "solid", color: "#ff00ff" });
   });
 
@@ -127,7 +127,7 @@ describe("渐变 Token：引用随动", () => {
   it("重命名颜色 Token 时，渐变 Token 里的色标一起改", () => {
     const store = storeWithGradientToken();
     store.apply({ type: "token.rename", params: { from: "color/a", to: "color/brand" } });
-    const value = store.doc.tokens["gradient/brand"]?.value as GradientValue;
+    const value = store.doc.tokens["gradient/brand"]?.values.light as GradientValue;
     expect(value.stops[0]?.color.token).toBe("color/brand");
     expect(value.stops[1]?.color.token).toBe("color/b");
   });
@@ -167,7 +167,7 @@ describe("渐变 Token：引用随动", () => {
     store.transact("delete", () => {
       for (const cmd of plan.commands) store.apply(cmd);
     });
-    const value = store.doc.tokens["gradient/brand"]?.value as GradientValue;
+    const value = store.doc.tokens["gradient/brand"]?.values.light as GradientValue;
     expect(value.stops[0]?.color).toEqual({ value: "#6366f1" });
   });
 });
@@ -175,7 +175,7 @@ describe("渐变 Token：引用随动", () => {
 describe("渐变 Token：诊断", () => {
   it("数值 Token 填进填充报 TOKEN_TYPE", () => {
     const store = storeWithGradientToken();
-    store.doc.tokens["size/md"] = { type: "number", value: 16 };
+    store.doc.tokens["size/md"] = { type: "number", values: { light: 16  } };
     const pageId = store.doc.rootIds[0]!;
     rectFilledWith(store, { token: "size/md" });
     const codes = diagnose(store.doc, [pageId]).diagnostics.map((d) => d.code);
@@ -196,10 +196,10 @@ describe("渐变 Token：格式版本", () => {
   it("10 → 11 不需要改数据（当前 12，仍保留这条旧覆盖）", () => {
     const state: DocState = createDocWithPage();
     state.formatVersion = 10;
-    state.tokens["color/a"] = { type: "color", value: "#000000" };
+    state.tokens["color/a"] = { type: "color", values: { light: "#000000"  } };
     const migrated = migrateDoc(state, 10);
     expect(migrated.formatVersion).toBe(CURRENT_FORMAT_VERSION);
-    expect(CURRENT_FORMAT_VERSION).toBe(12);
-    expect(migrated.tokens["color/a"]).toEqual({ type: "color", value: "#000000" });
+    expect(CURRENT_FORMAT_VERSION).toBe(13);
+    expect(migrated.tokens["color/a"]).toEqual({ type: "color", values: { light: "#000000"  } });
   });
 });

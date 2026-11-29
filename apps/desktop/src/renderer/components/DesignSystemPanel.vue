@@ -6,18 +6,25 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import {
+  checkTokenAlias,
   cloneGradientValue,
   isGradientValue,
+  isTokenAlias,
   planTokenDelete,
   resolveGradient,
+  resolveTokenValue,
   tokenColorOf,
   tokenGradientOf,
   tokenNumberOf,
   tokenPathOf,
+  tokenHealth,
   tokenRefsOf,
   type GradientValue,
+  type TokenHealth,
+  type ThemeMode,
   type TokenDeletePlan,
   type TokenEntry,
+  tokenValueOf,
 } from "@sqraft/core";
 import { dispatch, docStore, ui } from "../store";
 import { t } from "../i18n";
@@ -111,6 +118,50 @@ function onStrictChange(event: Event): void {
   dispatch({ type: "doc.setStrictTokens", params: { value } }, "strict-tokens");
 }
 
+/**
+ * 文档默认主题（落盘、可撤销）；顶部预览开关只影响画布，不改这里。
+ * `docStore.doc` 不是响应式对象（画布热路径不进 Vue 响应式），所以必须靠 `ui.version`
+ * 这个脏标记来失效——漏了它，下拉框会一直停在面板首次渲染时的值。
+ */
+const docTheme = computed(() => {
+  void ui.version;
+  return docStore.doc.defaultTheme ?? "light";
+});
+
+/** 每个 Token 的健康问题（断链 / 别名环 / 深色缺失）：面板上的警示点用它。 */
+const healthByPath = computed(() => {
+  void ui.version;
+  const map = new Map<string, TokenHealth[]>();
+  for (const issue of tokenHealth(docStore.doc)) {
+    const list = map.get(issue.path) ?? [];
+    list.push(issue);
+    map.set(issue.path, list);
+  }
+  return map;
+});
+
+function healthOf(path: string): TokenHealth[] {
+  return healthByPath.value.get(path) ?? [];
+}
+
+/** 只有"深色缺失"是提示级，用中性色；其余是警示色。 */
+function healthMuted(path: string): boolean {
+  const list = healthOf(path);
+  return list.length > 0 && list.every((issue) => issue.code === "TOKEN_DARK_MISSING");
+}
+
+function healthTitle(path: string): string {
+  return healthOf(path)
+    .map((issue) => `${issue.code}: ${issue.detail}`)
+    .join("\n");
+}
+
+function onDefaultThemeChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value === "dark" ? "dark" : "light";
+  if (value === docTheme.value) return;
+  dispatch({ type: "doc.setDefaultTheme", params: { value } }, "default-theme");
+}
+
 function toggle(prefix: string) {
   collapsed.value[prefix] = !collapsed.value[prefix];
 }
@@ -141,9 +192,26 @@ function commit(path: string, tokenType: "color" | "number", raw: string): void 
     flashInvalid(path);
     return;
   }
-  if (value === String(entry.value)) return;
+  if (value === String(tokenValueOf(entry, "light") ?? "")) return;
   const next = tokenType === "color" ? value : Number(value);
   dispatch({ type: "token.define", params: { path, tokenType, value: next } }, "token-edit");
+}
+
+/** 写深色列：浅色列原样带上，`darkValue` 省略语义是"保留"，这里必须显式给。 */
+function commitDark(path: string, raw: string): void {
+  const entry = docStore.doc.tokens[path];
+  if (!entry) return;
+  const value = raw.trim();
+  if (!isValidColor(value)) {
+    flashInvalid(path);
+    return;
+  }
+  if (value === String(darkValue(entry) ?? "")) return;
+  const light = tokenValueOf(entry, "light");
+  dispatch(
+    { type: "token.define", params: { path, tokenType: "color", value: light ?? value, darkValue: value } },
+    "token-edit",
+  );
 }
 
 const invalidPath = ref("");
@@ -162,8 +230,10 @@ function hexOf(value: string | number): string {
   return "#000000";
 }
 
-function onPick(path: string, e: Event): void {
-  commit(path, "color", (e.target as HTMLInputElement).value);
+function onPick(path: string, mode: ThemeMode, e: Event): void {
+  const value = (e.target as HTMLInputElement).value;
+  if (mode === "dark") commitDark(path, value);
+  else commit(path, "color", value);
 }
 
 /* ---------- 渐变 Token ---------- */
@@ -173,13 +243,116 @@ const colorTokenPaths = computed(() => {
   return Object.keys(docStore.doc.tokens).filter((k) => docStore.doc.tokens[k]?.type === "color");
 });
 
-function gradientValueOf(entry: TokenEntry): GradientValue | undefined {
-  return entry.type === "gradient" && isGradientValue(entry.value) ? entry.value : undefined;
+function gradientValueOf(entry: TokenEntry, mode: ThemeMode = "light"): GradientValue | undefined {
+  const value = tokenValueOf(entry, mode);
+  return entry.type === "gradient" && isGradientValue(value) ? value : undefined;
+}
+
+/* ---------- 别名 ---------- */
+
+/** 正在选择别名目标的行（行内下拉，与改名互斥）。 */
+const aliasPath = ref<string | null>(null);
+
+/** 同类型的 Token 才可作别名目标（ADR-0042：严格同类型）。 */
+function aliasCandidates(type: TokenEntry["type"]): string[] {
+  void ui.version;
+  return Object.entries(docStore.doc.tokens)
+    .filter(([key, entry]) => entry.type === type && key !== aliasPath.value)
+    .map(([key]) => key)
+    .sort();
+}
+
+/** 当前预览模式这一列是不是别名；是则回目标路径，模板据此显示 "→ 目标"。 */
+function aliasTargetOf(entry: TokenEntry): string | undefined {
+  const value = tokenValueOf(entry, ui.theme);
+  return isTokenAlias(value) ? value.alias : undefined;
+}
+
+function startAlias(path: string): void {
+  if (renamingPath.value !== null) cancelRename();
+  aliasPath.value = aliasPath.value === path ? null : path;
+}
+
+function setAlias(path: string, target: string): void {
+  aliasPath.value = null;
+  if (!target) return;
+  const entry = docStore.doc.tokens[path];
+  if (!entry) return;
+  const problem = checkTokenAlias(docStore.doc, path, target, entry.type, ui.theme);
+  if (problem === "missing") {
+    renameError.value = t("tokens.aliasMissing", { path: target });
+    return;
+  }
+  if (problem === "type") {
+    renameError.value = t("tokens.aliasType", { path: target });
+    return;
+  }
+  if (problem === "self") {
+    renameError.value = t("tokens.aliasSelf");
+    return;
+  }
+  if (problem === "cycle") {
+    renameError.value = t("tokens.aliasCycle");
+    return;
+  }
+  // 写给当前预览那一列：只改深色列时必须把浅色列原样带上，否则会被这条命令覆盖
+  const light = tokenValueOf(entry, "light");
+  dispatch(
+    {
+      type: "token.define",
+      params:
+        ui.theme === "dark" && light !== undefined
+          ? { path, tokenType: entry.type, value: light, darkValue: { alias: target } }
+          : { path, tokenType: entry.type, value: { alias: target } },
+    },
+    "token-alias",
+  );
+}
+
+/**
+ * 断开别名（当前预览那一列）：把别名换成它解析出的字面量。
+ * 没有它，数值 / 渐变 Token 一旦被设成别名就只剩 MCP 能改回来——行里既没有输入框，
+ * 也没有"取消别名"的入口。
+ */
+function breakAlias(path: string): void {
+  const entry = docStore.doc.tokens[path];
+  if (!entry) return;
+  const mode = ui.theme;
+  const resolved = resolveTokenValue(docStore.doc, path, mode, entry.type);
+  if (resolved.kind !== "value") {
+    // 断链 / 成环：先把别名目标修好，否则"断开"只会写进一个假值
+    renameError.value = t("tokens.aliasBroken");
+    return;
+  }
+  const value = isGradientValue(resolved.value) ? cloneGradientValue(resolved.value) : resolved.value;
+  const light = tokenValueOf(entry, "light");
+  dispatch(
+    {
+      type: "token.define",
+      params:
+        mode === "dark" && light !== undefined
+          ? { path, tokenType: entry.type, value: light, darkValue: value }
+          : { path, tokenType: entry.type, value },
+    },
+    "token-alias",
+  );
+}
+
+/** 当前编辑的是哪一列：展开渐变编辑器时显示 Light / Dark 两个 tab（两列并排太挤）。 */
+const gradientMode = ref<ThemeMode>("light");
+
+function openGradient(path: string): void {
+  gradientMode.value = ui.theme;
+  toggleGradient(path);
+}
+
+function toggleGradientMode(mode: ThemeMode): void {
+  gradientMode.value = mode;
 }
 
 /** 列表缩略条：线性按 from→to 求角度，径向按中心，角度用 conic，菱形按方向示意（只用于缩略）。 */
 function gradientPreview(entry: TokenEntry): string {
-  const value = gradientValueOf(entry);
+  const value = gradientValueOf(entry, ui.theme);
   const resolved = value ? resolveGradient(docStore.doc, value) : undefined;
   if (!resolved) return "transparent";
   const stops = resolved.stops.map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`).join(", ");
@@ -197,14 +370,58 @@ function toggleGradient(path: string): void {
   editingGradient.value = editingGradient.value === path ? null : path;
 }
 
-function setGradient(path: string, next: GradientValue): void {
+function setGradient(path: string, mode: ThemeMode, next: GradientValue): void {
+  if (mode === "dark") {
+    const entry = docStore.doc.tokens[path];
+    const light = entry ? gradientValueOf(entry, "light") : undefined;
+    dispatch(
+      {
+        type: "token.define",
+        params: { path, tokenType: "gradient", value: light ?? next, darkValue: next },
+      },
+      "token-edit",
+    );
+    return;
+  }
   dispatch({ type: "token.define", params: { path, tokenType: "gradient", value: next } }, "token-edit");
 }
 
 /** 删除确认与占位展示：渐变显示成 `linear (3 stops)`，不显示 [object Object]。 */
 function displayValue(entry: TokenEntry): string {
   const gradient = gradientValueOf(entry);
-  return gradient ? `${gradient.type} (${gradient.stops.length} stops)` : String(entry.value);
+  return gradient ? `${gradient.type} (${gradient.stops.length} stops)` : String(tokenValueOf(entry, "light") ?? "");
+}
+
+/** 浅色列的字面量；模板里给开关、色块与数值输入共用。 */
+function lightValue(entry: TokenEntry): string | number {
+  const value = tokenValueOf(entry, "light");
+  return typeof value === "string" || typeof value === "number" ? value : "";
+}
+
+/** 深色列的**显式**取值；没定义时返回 undefined（色块走虚线，表示"与浅色同值"）。 */
+function darkValue(entry: TokenEntry): string | number | undefined {
+  const value = entry.values?.dark;
+  return typeof value === "string" || typeof value === "number" ? value : undefined;
+}
+
+function hasDark(entry: TokenEntry): boolean {
+  return entry.values?.dark !== undefined;
+}
+
+/**
+ * 色块显示色：别名按这一列解析出的结果上色（否则别名行只剩一块透明），
+ * 解析不出来（断链 / 环）留透明，交给行上的提示点说明原因。
+ */
+function swatchBackground(path: string, entry: TokenEntry, mode: ThemeMode): string {
+  const value = tokenValueOf(entry, mode);
+  if (!isTokenAlias(value)) return typeof value === "string" ? value : "transparent";
+  const resolved = resolveTokenValue(docStore.doc, path, mode, entry.type);
+  return resolved.kind === "value" && typeof resolved.value === "string" ? resolved.value : "transparent";
+}
+
+/** `<input type="color">` 只认 hex：别名解析成色值后同样能用。 */
+function swatchInputValue(path: string, entry: TokenEntry, mode: ThemeMode): string {
+  return hexOf(swatchBackground(path, entry, mode));
 }
 
 /* ---------- 新增 ---------- */
@@ -351,12 +568,22 @@ function requestDelete(path: string): void {
     runPlan(path, plan);
     return;
   }
+  // 被别的 Token 当别名目标：不能删，直接把"是谁在指它"摊在面板底部
+  if (plan.status === "aliased") {
+    renameError.value = t("tokens.deleteAliased", { tokens: plan.aliasedBy.join("、") });
+    return;
+  }
   // 有引用不直接删：先把"会冻结成什么值"摊开，避免一按就把设计系统脱钩
   confirmingPath.value = path;
 }
 
 function confirmDelete(path: string): void {
   const plan = planTokenDelete(docStore.doc, path, true);
+  if (plan.status === "aliased") {
+    confirmingPath.value = null;
+    renameError.value = t("tokens.deleteAliased", { tokens: plan.aliasedBy.join("、") });
+    return;
+  }
   if (plan.status === "ready") runPlan(path, plan);
 }
 
@@ -382,6 +609,14 @@ function runPlan(path: string, plan: Extract<TokenDeletePlan, { status: "ready" 
       <span class="count">{{ total }}</span>
     </header>
 
+    <label class="strict" :title="t('tokens.defaultThemeHint')">
+      <span>{{ t("tokens.defaultTheme") }}</span>
+      <select class="theme-select" :value="docTheme" @change="onDefaultThemeChange">
+        <option value="light">{{ t("tokens.themeLight") }}</option>
+        <option value="dark">{{ t("tokens.themeDark") }}</option>
+      </select>
+    </label>
+
     <label class="strict" :title="t('tokens.strictHint')">
       <input type="checkbox" :checked="strict" @change="onStrictChange" />
       <span>{{ t("tokens.strictLabel") }}</span>
@@ -403,9 +638,31 @@ function runPlan(path: string, plan: Extract<TokenDeletePlan, { status: "ready" 
               :data-token-path="row.path"
               @dblclick="startRename(row.path)"
             >
-              <label v-if="row.entry.type === 'color'" class="swatch" :style="{ background: String(row.entry.value) }">
-                <input type="color" :value="hexOf(row.entry.value)" @change="onPick(row.path, $event)" />
-              </label>
+              <span v-if="row.entry.type === 'color'" class="swatches">
+                <label
+                  class="swatch"
+                  :title="t('tokens.themeLight')"
+                  :style="{ background: swatchBackground(row.path, row.entry, 'light') }"
+                >
+                  <input
+                    type="color"
+                    :value="swatchInputValue(row.path, row.entry, 'light')"
+                    @change="onPick(row.path, 'light', $event)"
+                  />
+                </label>
+                <label
+                  class="swatch"
+                  :class="{ fallback: !hasDark(row.entry) }"
+                  :title="t('tokens.themeDark')"
+                  :style="{ background: swatchBackground(row.path, row.entry, 'dark') }"
+                >
+                  <input
+                    type="color"
+                    :value="swatchInputValue(row.path, row.entry, 'dark')"
+                    @change="onPick(row.path, 'dark', $event)"
+                  />
+                </label>
+              </span>
               <span
                 v-else-if="row.entry.type === 'gradient'"
                 class="swatch gradient-swatch"
@@ -424,6 +681,12 @@ function runPlan(path: string, plan: Extract<TokenDeletePlan, { status: "ready" 
                 @blur="commitRename"
               />
               <span v-else class="path" :title="row.path">{{ row.path }}</span>
+              <span
+                v-if="healthOf(row.path).length"
+                class="health-dot"
+                :class="{ muted: healthMuted(row.path) }"
+                :title="healthTitle(row.path)"
+              />
 
               <button v-if="renamingPath !== row.path" class="edit-path" :title="t('tokens.renameHint')" @click="startRename(row.path)">
                 <Icon name="pencil" :size="11" />
@@ -433,17 +696,40 @@ function runPlan(path: string, plan: Extract<TokenDeletePlan, { status: "ready" 
                 v-if="renamingPath !== row.path && row.entry.type === 'gradient'"
                 class="value mono gradient-open"
                 :class="{ on: editingGradient === row.path }"
-                @click="toggleGradient(row.path)"
+                @click="openGradient(row.path)"
               >
                 {{ t("tokens.editGradient") }}
               </button>
+              <span
+                v-else-if="aliasTargetOf(row.entry)"
+                class="value mono alias-value"
+                :title="t('tokens.alias')"
+                @click="startAlias(row.path)"
+              >→ {{ aliasTargetOf(row.entry) }}</span>
               <input
                 v-else-if="renamingPath !== row.path"
                 class="value mono"
-                :value="row.entry.value"
+                :value="lightValue(row.entry)"
                 spellcheck="false"
                 @change="commitRow(row, ($event.target as HTMLInputElement).value)"
               />
+
+              <button
+                v-if="renamingPath !== row.path && aliasTargetOf(row.entry)"
+                class="edit-path alias-break"
+                :title="t('tokens.aliasBreak')"
+                @click="breakAlias(row.path)"
+              >
+                <Icon name="unlink" :size="11" />
+              </button>
+              <button
+                v-else-if="renamingPath !== row.path && row.entry.type !== 'gradient'"
+                class="edit-path alias-toggle"
+                :title="t('tokens.aliasLink')"
+                @click="startAlias(row.path)"
+              >
+                <Icon name="link" :size="11" />
+              </button>
 
               <button
                 v-if="renamingPath !== row.path"
@@ -456,12 +742,55 @@ function runPlan(path: string, plan: Extract<TokenDeletePlan, { status: "ready" 
               </button>
             </div>
 
-            <div v-if="editingGradient === row.path && gradientValueOf(row.entry)" class="gradient-inline">
+            <div v-if="aliasPath === row.path" class="gradient-inline alias-inline">
+              <select class="alias-select" @change="setAlias(row.path, ($event.target as HTMLSelectElement).value)">
+                <option value="">{{ t("tokens.aliasLink") }}</option>
+                <option v-for="candidate in aliasCandidates(row.entry.type)" :key="candidate" :value="candidate">
+                  {{ candidate }}
+                </option>
+              </select>
+            </div>
+
+            <div v-if="editingGradient === row.path && gradientValueOf(row.entry, gradientMode)" class="gradient-inline">
+              <div class="theme-tabs">
+                <button
+                  v-for="mode in (['light', 'dark'] as const)"
+                  :key="mode"
+                  class="theme-tab"
+                  :class="{ on: gradientMode === mode }"
+                  @click="toggleGradientMode(mode)"
+                >
+                  {{ t(mode === 'light' ? 'tokens.themeLight' : 'tokens.themeDark') }}
+                </button>
+              </div>
               <GradientEditor
-                :paint="gradientValueOf(row.entry)"
+                :paint="gradientValueOf(row.entry, gradientMode)!"
                 :color-tokens="colorTokenPaths"
-                @change="setGradient(row.path, $event)"
+                @change="setGradient(row.path, gradientMode, $event)"
               />
+            </div>
+            <div v-else-if="editingGradient === row.path" class="gradient-inline">
+              <div class="theme-tabs">
+                <button
+                  v-for="mode in (['light', 'dark'] as const)"
+                  :key="mode"
+                  class="theme-tab"
+                  :class="{ on: gradientMode === mode }"
+                  @click="toggleGradientMode(mode)"
+                >
+                  {{ t(mode === 'light' ? 'tokens.themeLight' : 'tokens.themeDark') }}
+                </button>
+              </div>
+              <p class="gradient-empty">{{ t("tokens.gradientEmpty") }}</p>
+              <button
+                v-if="aliasTargetOf(row.entry)"
+                class="mini alias-break-inline"
+                :title="t('tokens.aliasBreak')"
+                @click="breakAlias(row.path)"
+              >
+                <Icon name="unlink" :size="11" />
+                <span>{{ t("tokens.aliasBreak") }}</span>
+              </button>
             </div>
 
             <div v-if="confirmingPath === row.path" class="confirm">
@@ -681,6 +1010,88 @@ function runPlan(path: string, plan: Extract<TokenDeletePlan, { status: "ready" 
   overflow: hidden;
   cursor: pointer;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+}
+
+.swatches {
+  display: flex;
+  flex: none;
+  gap: 3px;
+}
+
+/* 深色列没单独定义时用虚线：一眼看出"与浅色同值" */
+.swatch.fallback {
+  border-style: dashed;
+  border-color: var(--text-faint);
+  box-shadow: none;
+}
+
+.health-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning, #f59e0b);
+  cursor: help;
+}
+
+.health-dot.muted {
+  background: var(--text-faint);
+}
+
+.alias-value {
+  cursor: pointer;
+  color: var(--accent-ink, var(--accent));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alias-select {
+  width: 100%;
+  height: 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.theme-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.theme-tab {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--surface, transparent);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.theme-tab.on {
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.gradient-empty {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.theme-select {
+  margin-left: auto;
+  height: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 .swatch input {

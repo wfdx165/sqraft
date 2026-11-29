@@ -19,6 +19,10 @@ import {
   type McpSetupInfo,
   type McpStatus,
   type McpToolInfo,
+  type NetworkSaveInput,
+  type NetworkSaveResult,
+  type NetworkState,
+  type NetworkTestResult,
   type OpenFileResult,
   type OverwriteChoice,
   type RecentEntry,
@@ -108,6 +112,11 @@ const api: SqraftApi = {
       ipcRenderer.on(CHANNELS.updateChanged, listener);
       return () => ipcRenderer.removeListener(CHANNELS.updateChanged, listener);
     },
+  },
+  network: {
+    state: () => ipcRenderer.invoke(CHANNELS.networkState) as Promise<NetworkState>,
+    set: (input: NetworkSaveInput) => ipcRenderer.invoke(CHANNELS.networkSet, input) as Promise<NetworkSaveResult>,
+    test: () => ipcRenderer.invoke(CHANNELS.networkTest) as Promise<NetworkTestResult>,
   },
   menu: {
     onCommand: (handler: (action: string) => void) => {

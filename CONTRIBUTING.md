@@ -42,7 +42,7 @@ machine; use `pnpm dist:dir` for an unsigned local package. Cross-compiling is
 not supported (the Windows installer must be built and checked on Windows):
 
 ```bash
-pnpm dist     # macOS: arm64 + x64 dmg + zip; Windows: Sqraft-Setup-<version>.exe
+pnpm dist     # macOS: arm64 + x64 dmg + zip; Windows: Sqraft-<version>-windows-x64-setup.exe
 ```
 
 The first `pnpm dist` on a machine also downloads the Electron runtime (one zip

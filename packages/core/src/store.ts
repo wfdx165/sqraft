@@ -3,8 +3,8 @@
  * 确定性 + 可逆 + 可批量；GUI、AI、撤销重做全部走这里。
  */
 
-import type { ComponentPropertyDef, DocNode, DocState, NodeId, TokenEntry, TokenType } from "./model";
-import { createNode, isRootNodeType, walkSubtree, worldRect } from "./model";
+import type { ComponentPropertyDef, DocNode, DocState, NodeId, ThemeMode, TokenType } from "./model";
+import { createNode, isRootNodeType, walkSubtree, worldRect, type TokenValue } from "./model";
 import { AppError } from "./errors";
 import { applyTokenCommand } from "./token-commands";
 import { clampSides } from "./polygon";
@@ -47,6 +47,8 @@ export type Command =
   | { type: "node.create"; params: { nodes: DocNode[]; parentId: NodeId | null; index?: number } }
   /** 文档级开关：Token 严格模式（ADR-0035）。文档属性必须走命令，才能进撤销栈与保存。 */
   | { type: "doc.setStrictTokens"; params: { value: boolean } }
+  /** 文档默认主题（ADR-0042）：颜色 Token 缺省解析用的模式 */
+  | { type: "doc.setDefaultTheme"; params: { value: ThemeMode } }
   | { type: "node.delete"; params: { nodeId: NodeId } }
   | { type: "node.update"; params: { nodeId: NodeId; patch: Partial<DocNode> } }
   /** 复制子树：新 id 由 `planDuplicate` 在命令创建前分配，展开成 node.create */
@@ -121,7 +123,10 @@ export type Command =
   | { type: "instance.swap"; params: { instanceId: NodeId; componentId: NodeId } }
   /** 实例脱离为普通画板；嵌套实例与插槽内容保留 */
   | { type: "component.detach"; params: { instanceId: NodeId } }
-  | { type: "token.define"; params: { path: string; tokenType: TokenType; value: TokenEntry["value"] } }
+  | {
+      type: "token.define";
+      params: { path: string; tokenType: TokenType; value: TokenValue; darkValue?: TokenValue | null };
+    }
   /** 删除 Token（新建的 Token 撤销时用它回滚，避免留下孤儿条目） */
   | { type: "token.delete"; params: { path: string } }
   /** 改名是原子操作：token 条目与所有节点引用一起改，只占一步撤销 */
@@ -1673,6 +1678,18 @@ export class DocStore {
         // 与 token.* 同一口径：文档级改动标 __doc__，UI 才知道要重绘
         changed.add("__doc__" as NodeId);
         return { cmd: { type: "doc.setStrictTokens", params: { value: prev } } };
+      }
+      case "doc.setDefaultTheme": {
+        // 命令层也不信任调用方：坏值会让整份文档按"未知模式"解析，宁可整次 apply 回滚
+        const value = cmd.params.value;
+        if (value !== "light" && value !== "dark") {
+          throw new AppError("core.doc.invalidTheme", { value: String(value) });
+        }
+        const prev = this.state.defaultTheme ?? "light";
+        this.state.defaultTheme = value;
+        // 文档级改动标 __doc__：画布按它整体重绘（与 token.* / strictTokens 同一口径）
+        changed.add("__doc__" as NodeId);
+        return { cmd: { type: "doc.setDefaultTheme", params: { value: prev } } };
       }
     }
   }

@@ -1,7 +1,7 @@
 /** read_document / search_nodes 的序列化与作用域工具（纯函数，除 serializeNode 读 store.doc）。 */
 
 import type { DocNode, DocState, DocStore, GradientValue, NodeId, NodeStyle } from "@sqraft/core";
-import { isGradientPaint, isGradientValue, walkSubtree } from "@sqraft/core";
+import { isGradientPaint, isGradientValue, tokenValueOf, walkSubtree } from "@sqraft/core";
 
 /**
  * 填充 / 描边引用了渐变 Token 时，把 Token 里的值展开给 agent。
@@ -13,8 +13,9 @@ function gradientTokensOf(doc: DocState, style: NodeStyle): Record<string, Gradi
     const paint = style[kind];
     if (!paint || isGradientPaint(paint) || !paint.token) continue;
     const entry = doc.tokens[paint.token];
-    if (entry?.type !== "gradient" || !isGradientValue(entry.value)) continue;
-    out[kind] = entry.value;
+    const value = tokenValueOf(entry, "light");
+    if (entry?.type !== "gradient" || !isGradientValue(value)) continue;
+    out[kind] = value;
   }
   return out;
 }

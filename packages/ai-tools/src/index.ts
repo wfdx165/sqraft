@@ -5,7 +5,7 @@
  * 一次工具调用 = 一个撤销步；写工具提交后把诊断与布局建议并进同一响应。
  */
 
-import type { DocNode, DocStore, NodeId, NodeStyle } from "@sqraft/core";
+import type { DocNode, DocStore, NodeId, NodeStyle, ThemeMode } from "@sqraft/core";
 import { handlers, MUTATING_TOOLS } from "./handlers";
 import { attachDiagnostics } from "./diagnostics";
 import { attachLayoutHints } from "./layout-hints";
@@ -35,7 +35,7 @@ const inputSchemas = new Map(tools.map((tool) => [tool.name, tool.input_schema])
 
 export function makeExecutor(
   store: DocStore,
-  getScreenshot: (region?: ScreenshotRegion) => Promise<string>,
+  getScreenshot: (region?: ScreenshotRegion, theme?: ThemeMode) => Promise<string>,
   getActivePageId?: () => NodeId | null,
   measureText?: (node: DocNode, style: NodeStyle, text: string) => { width: number; height: number },
   documentHost?: DocumentHost,

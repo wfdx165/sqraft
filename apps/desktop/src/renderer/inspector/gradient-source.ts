@@ -10,6 +10,7 @@ import {
   type GradientValue,
   type NodeStyle,
   type TokenEntry,
+  tokenValueOf,
 } from "@sqraft/core";
 
 export type PaintKind = "fill" | "stroke";
@@ -39,6 +40,6 @@ export function gradientValueOf(
   if (isGradientPaint(paint)) return paint;
   if (!paint.token) return undefined;
   const entry = tokens[paint.token];
-  if (entry?.type !== "gradient" || !isGradientValue(entry.value)) return undefined;
-  return entry.value;
+  const value = tokenValueOf(entry, "light");
+  return entry?.type !== "gradient" || !isGradientValue(value) ? undefined : value;
 }

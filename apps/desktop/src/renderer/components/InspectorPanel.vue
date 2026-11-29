@@ -24,6 +24,9 @@ const {
   setNum,
   scrubNodeNumber,
   setRotation,
+  setThemeMode,
+  themeModeOf,
+  tokenIssue,
   setOpacity,
   toggleVisible,
   toggleLock,
@@ -282,6 +285,14 @@ const {
               <option v-if="supportsSizing">Fill</option>
             </select>
           </div>
+        </div>
+        <div v-if="node.type === 'page' || node.type === 'frame'" class="grid two">
+          <label :title="t('tokens.defaultThemeHint')">{{ t("inspect.theme") }}</label>
+          <select :value="themeModeOf(node)" @change="setThemeMode($event)">
+            <option value="">{{ t("inspect.themeInherit") }}</option>
+            <option value="light">{{ t("tokens.themeLight") }}</option>
+            <option value="dark">{{ t("tokens.themeDark") }}</option>
+          </select>
         </div>
         <div v-if="node.type !== 'page'" class="grid two">
           <label>{{ t("inspector.rotation") }}</label>
@@ -593,6 +604,11 @@ const {
               <option value="__gradient">{{ t("inspector.gradient") }}</option>
               <option v-for="t in paintTokenNames" :key="t" :value="t">{{ t }}</option>
             </select>
+            <span
+              v-if="tokenIssue(fillTokenOf(node) || undefined)"
+              class="warn-dot"
+              :title="tokenIssue(fillTokenOf(node) || undefined)"
+            >!</span>
           </div>
         </div>
         <div v-if="supportsFill && gradientTokenOf('fill') && !multi" class="gradient-token">
@@ -662,6 +678,11 @@ const {
               <option value="__gradient">{{ t("inspector.gradient") }}</option>
               <option v-for="t in paintTokenNames" :key="t" :value="t">{{ t }}</option>
             </select>
+            <span
+              v-if="tokenIssue(strokeTokenOf(node) || undefined)"
+              class="warn-dot"
+              :title="tokenIssue(strokeTokenOf(node) || undefined)"
+            >!</span>
           </div>
         </div>
         <div v-if="supportsStroke && gradientTokenOf('stroke') && !multi" class="gradient-token">
@@ -1380,6 +1401,19 @@ header {
   width: auto !important;
   font-size: 11px;
   padding: 4px 6px;
+}
+
+.warn-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--warning, #f59e0b);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: help;
 }
 
 .color-control {

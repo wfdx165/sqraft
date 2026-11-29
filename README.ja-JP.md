@@ -14,10 +14,10 @@
 
 ### [⬇ 最新版をダウンロード](https://github.com/wfdx165/sqraft/releases/latest)
 
-- **macOS 11.7 以降（0.1.2 以降）· Apple Silicon** · 約 120 MB · `Sqraft-<バージョン>-arm64.dmg`
-- **macOS 11.7 以降（0.1.2 以降）· Intel** · 約 120 MB · `Sqraft-<バージョン>-x64.dmg`
-- **Windows · x64** · 約 100 MB · 未署名
-- Releases ページの **Assets** から、お使いの Mac に合う `.dmg`（`arm64` / `x64`）または `Sqraft-Setup-<バージョン>.exe` を選んでください。対応する `.zip` は macOS の自動更新がダウンロードするパッケージです
+- **macOS 11.7 以降（0.1.2 以降）· Apple Silicon** · 約 120 MB · `Sqraft-<バージョン>-macos-arm64.dmg`
+- **macOS 11.7 以降（0.1.2 以降）· Intel** · 約 120 MB · `Sqraft-<バージョン>-macos-x64.dmg`
+- **Windows · x64** · 約 100 MB · 未署名 · `Sqraft-<バージョン>-windows-x64-setup.exe`
+- Releases ページの **Assets** から、お使いの Mac に合う `.dmg`（`arm64` / `x64`）または Windows インストーラーを選んでください。対応する `macos` `.zip` は macOS の自動更新がダウンロードするパッケージです
 - Windows は Windows 10 22H2 以降または Windows 11（x64）が必要です。Linux は未対応
 - 過去のバージョンと更新内容は [Releases](https://github.com/wfdx165/sqraft/releases) を参照
 
@@ -33,7 +33,7 @@
 
 ### Windows
 
-1. `Sqraft-Setup-<バージョン>.exe` を実行します。インストーラーが未署名のため SmartScreen が警告します。**詳細情報 → 実行** を選んでください
+1. `Sqraft-<バージョン>-windows-x64-setup.exe` を実行します。インストーラーが未署名のため SmartScreen が警告します。**詳細情報 → 実行** を選んでください
 2. ウィザードでインストール先を変更できます。既定では現在のユーザー向けにインストールされ、管理者権限は不要です。スタートメニューとデスクトップにショートカットが作成されます（デスクトップのものが不要なら削除してください）
 3. `.sqraft` ファイルをダブルクリックすると Sqraft で開きます
 4. 更新は手動です。新しいバージョンがあると **ダウンロード** のチップが表示され、Releases ページが開きます。アンインストールしてもデータは `%APPDATA%\Sqraft` に残ります

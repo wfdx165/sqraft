@@ -1,4 +1,5 @@
 export * from "./model";
+export * from "./theme";
 export * from "./errors";
 export * from "./effects";
 export * from "./store";
@@ -23,5 +24,6 @@ export * from "./token-validation";
 export * from "./token-refs";
 export * from "./token-resolve";
 export * from "./token-fields";
+export * from "./token-health";
 export * from "./color";
 export { NUMERIC_TOKEN_CHANGED } from "./token-commands";

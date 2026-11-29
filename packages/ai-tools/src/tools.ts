@@ -398,14 +398,14 @@ const rawTools: ToolDefinition[] = [
   {
     name: "get_tokens",
     description:
-      "读取设计 Token 集合与取值；没有 Token 时返回空表。样式可以引用 Token（fillToken / strokeToken），也可以直接给 fill / stroke 字面量。",
+      "读取设计 Token 集合与取值；没有 Token 时返回空表。每项是 { path, type, value, darkValue? }：value 是浅色列，darkValue 是深色列（缺省回退浅色）。颜色 / 渐变可以带两列，数值只有一列。value 形如 { alias: \"color/base\" } 时表示这是一个指向同类型 Token 的别名。样式可以引用 Token（fillToken / strokeToken），也可以直接给 fill / stroke 字面量。",
     readonly: true,
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "define_token",
     description:
-      "新增或覆盖一个设计 Token。path 形如 color/primary、spacing/md（至少含一个 /，不能有空格或空段）；type=color 时 value 接受 #hex（3/6/8 位）、rgb() / rgba()（带 alpha 也可用 8 位 hex），type=number 时接受有限数值，type=gradient 时 value 传 { type: \"linear\" | \"radial\" | \"angular\" | \"diamond\", from, to, focus?, stops }（坐标相对节点包围盒 0–1，2–16 个色标，色标颜色可引用颜色 Token）。已存在的同类型路径覆盖取值（可撤销）；不能把已有 Token 改成另一种类型。数值 Token 可被 fontSizeToken / lineHeightToken / letterSpacingToken / paragraphSpacingToken / strokeWidthToken / cornerRadiusTokens / gapToken / crossGapToken / paddingTokens 引用；颜色与渐变 Token 可被 fillToken / strokeToken 引用。严格模式下渐变 Token 的色标必须引用颜色 Token。",
+      "新增或覆盖一个设计 Token。path 形如 color/primary、spacing/md（至少含一个 /，不能有空格或空段）；type=color 时 value 接受 #hex（3/6/8 位）、rgb() / rgba()（带 alpha 也可用 8 位 hex），type=number 时接受有限数值，type=gradient 时 value 传 { type: \"linear\" | \"radial\" | \"angular\" | \"diamond\", from, to, focus?, stops }（坐标相对节点包围盒 0–1，2–16 个色标，色标颜色可引用颜色 Token）。颜色与渐变可以再给可选的 darkValue 作为深色列（格式同 value），数值 Token 只有一列、给 darkValue 会被拒绝。已存在的同类型路径覆盖取值（可撤销），只给 value 时保留原来的深色列，传 darkValue: null 可清掉；不能把已有 Token 改成另一种类型。数值 Token 可被 fontSizeToken / lineHeightToken / letterSpacingToken / paragraphSpacingToken / strokeWidthToken / cornerRadiusTokens / gapToken / crossGapToken / paddingTokens 引用；颜色与渐变 Token 可被 fillToken / strokeToken 引用。严格模式下渐变 Token 的色标必须引用颜色 Token。",
     input_schema: {
       type: "object",
       properties: {
@@ -415,8 +415,70 @@ const rawTools: ToolDefinition[] = [
           description: "color 传字符串，number 传数字，gradient 传 { type, from, to, focus?, stops }",
           oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }],
         },
+        darkValue: {
+          description:
+            "可选：深色列的取值，格式同 value；缺省即与 value 同值。数值 Token 不支持（会报 TOKEN_MODE_UNSUPPORTED），传 null 清掉已有的深色列",
+          oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }, { type: "null" }],
+        },
       },
       required: ["path", "type", "value"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "audit_props",
+    description:
+      "盘点散落值（只读）：按属性列出不重复取值、出现次数与样本节点。scope=document 覆盖全部页面与组件母版，page 只到该页子树，subtree 只到某个节点子树。props 白名单：fill / stroke / fontSize / lineHeight / letterSpacing / paragraphSpacing / strokeWidth / cornerRadius / gap / padding（缺省全给；文字颜色就是 fill）。每组的 value 是规范化后的取值（颜色小写 #rrggbb），tokenRefs 非空表示这组已经绑在 Token 上、tokenRefs 为空才是真正的散落值。groupNear=true 时对颜色额外给 near 分组（OKLab ΔE 2 以内）。不盘点渐变与特效颜色。",
+    readonly: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["document", "page", "subtree"], description: "缺省 document" },
+        pageId: { type: "string", description: "scope=page 时的页面 id" },
+        subtreeId: { type: "string", description: "scope=subtree 时的节点 id" },
+        props: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["fill", "stroke", "fontSize", "lineHeight", "letterSpacing", "paragraphSpacing", "strokeWidth", "cornerRadius", "gap", "padding"],
+          },
+          description: "要盘点的属性；缺省全给",
+        },
+        groupNear: { type: "boolean", description: "对颜色做近似分组（只报告，不合并）" },
+        includeHidden: { type: "boolean", description: "连隐藏节点一起盘点，缺省 false" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "replace_props",
+    description:
+      "把散落值批量归一到 Token（或改成另一个字面量）。replacements 的每一项是 { prop, from, to }：from / to 都可以是字面量或 { token: \"color/primary\" }。目标 Token 必须已存在（先用 define_token），且类型要匹配（颜色属性配 color Token，数值属性配 number Token）。只改纯色 fill / stroke 与数值属性（含逐角 / 逐边的未绑定项）；渐变、特效颜色、已绑 Token 的节点（除非 from 就是那条 Token）跳过并在 skipped 里按原因计数。严格模式下 to 必须是 Token。整次调用一个撤销步。",
+    input_schema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["document", "page", "subtree"], description: "缺省 document" },
+        pageId: { type: "string", description: "scope=page 时的页面 id" },
+        subtreeId: { type: "string", description: "scope=subtree 时的节点 id" },
+        replacements: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              prop: {
+                type: "string",
+                enum: ["fill", "stroke", "fontSize", "lineHeight", "letterSpacing", "paragraphSpacing", "strokeWidth", "cornerRadius", "gap", "padding"],
+              },
+              from: { description: "要替换的原值：字面量或 { token }", oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }] },
+              to: { description: "目标值：字面量或 { token }（严格模式下只接受 Token）", oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }] },
+            },
+            required: ["prop", "from", "to"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["replacements"],
       additionalProperties: false,
     },
   },
@@ -654,6 +716,12 @@ const rawTools: ToolDefinition[] = [
           enum: ["none", "vertical", "horizontal"],
           description: "页面在演示模式里的滚动方向（仅 page）；none = 不滚动",
         },
+        themeMode: {
+          type: ["string", "null"],
+          enum: ["light", "dark", null],
+          description:
+            "主题覆盖（仅 page / frame）：light / dark 覆盖文档默认主题，null 删除覆盖、回到继承。其它节点类型会被拒绝",
+        },
         crop: {
           type: "object",
           description: "图片的可见区域（原图像素坐标）；省略的字段保持原值",
@@ -855,6 +923,11 @@ const rawTools: ToolDefinition[] = [
         pageId: { type: "string", description: "页面 id；省略时用当前活动页" },
         nodeIds: { type: "array", items: { type: "string" }, description: "要导出的节点（透明背景）" },
         scale: { type: "number", enum: [1, 2, 4], description: "只对 png 有效，默认 2" },
+        theme: {
+          type: "string",
+          enum: ["light", "dark"],
+          description: "主题：省略即跟随画布当前生效主题（含编辑器预览）；画板自身的 themeMode 始终优先于它",
+        },
       },
       required: ["format"],
       additionalProperties: false,
@@ -900,6 +973,11 @@ const rawTools: ToolDefinition[] = [
           },
           required: ["x", "y", "width", "height"],
           additionalProperties: false,
+        },
+        theme: {
+          type: "string",
+          enum: ["light", "dark"],
+          description: "主题：省略即跟随画布当前生效主题（含编辑器预览）；text 视图逐节点按画板主题解析",
         },
       },
       additionalProperties: false,

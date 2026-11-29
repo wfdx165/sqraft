@@ -7,20 +7,30 @@
  *
  * 只在确有引用时分配新对象——画布热路径上的普通节点不额外产生垃圾。
  */
-import { ZERO_CORNER_RADIUS, type DocState, type LayoutSpec, type NodeStyle } from "./model";
+import {
+  ZERO_CORNER_RADIUS,
+  resolveTokenValue,
+  type DocState,
+  type LayoutSpec,
+  type NodeStyle,
+} from "./model";
 import { CORNER_RADIUS_KEYS, PADDING_SIDE_KEYS } from "./token-fields";
 import { tokenNumberOf } from "./token-validation";
 
-/** 解析一个数值 Token；缺失/类型不对返回 fallback。 */
+/**
+ * 解析一个数值 Token；缺失/类型不对返回 fallback。
+ *
+ * 数值 Token 不支持多模式（ADR-0042），所以固定读 `light` 列；别名链照样展开。
+ */
 export function resolveNumberToken(
   state: DocState,
   path: string | undefined,
   fallback: number | undefined,
 ): number | undefined {
   if (!path) return fallback;
-  const entry = state.tokens[path];
-  if (!entry || entry.type !== "number") return fallback;
-  return tokenNumberOf(entry.value) ?? fallback;
+  const resolved = resolveTokenValue(state, path, "light", "number");
+  if (resolved.kind !== "value") return fallback;
+  return tokenNumberOf(resolved.value) ?? fallback;
 }
 
 /** 解析后的样式：Token 覆盖字面量；没有数值引用时返回原对象。 */

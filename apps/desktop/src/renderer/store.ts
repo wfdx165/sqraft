@@ -16,6 +16,7 @@ import {
   type DocState,
   type DocStore,
   type NodeId,
+  type ThemeMode,
 } from "@sqraft/core";
 import { agentReport, clearAgentReport, setAgentReport, type AgentChange, type AgentDiagnostic } from "./agent-report";
 import { resetAgentActivity } from "./canvas/agent-activity";
@@ -173,6 +174,21 @@ export const ui = reactive({
   },
   set tool(value: ToolKind) {
     activeSession().view.tool = value;
+  },
+  /** 主题预览：覆盖文档默认主题（不落盘、不跨启动、不进撤销栈，ADR-0042） */
+  get previewTheme(): ThemeMode | null {
+    return activeSession().view.previewTheme;
+  },
+  set previewTheme(value: ThemeMode | null) {
+    const changed = activeSession().view.previewTheme !== value;
+    activeSession().view.previewTheme = value;
+    this.version += 1;
+    // 预览主题不是文档变更：没有 store 事件，画布必须显式重绘，并让整页 / 效果缓存失效
+    if (changed) hooks.requestRedraw();
+  },
+  /** 画布实际生效的根主题：预览优先，其次文档默认（ADR-0042） */
+  get theme(): ThemeMode {
+    return this.previewTheme ?? docStore.doc.defaultTheme ?? "light";
   },
   /** 编辑模式下的唯一活动页（UI 状态，不是文档状态） */
   get activePageId(): NodeId | null {
@@ -387,8 +403,14 @@ export const exportMatrixUi = reactive({ open: false });
 
 /** 由 CanvasView 注入的实现（解耦组件引用）。 */
 export const hooks: {
-  /** 离屏重绘文档（不含 UI 叠加层）；region 为文档坐标，可只取一块。 */
-  getScreenshot: (region?: { x: number; y: number; width: number; height: number }) => Promise<string>;
+  /**
+   * 离屏重绘文档（不含 UI 叠加层）；region 为文档坐标，可只取一块。
+   * `theme` 覆盖画布当前生效主题（MCP `screenshot` 的显式参数），省略即跟画布。
+   */
+  getScreenshot: (
+    region?: { x: number; y: number; width: number; height: number },
+    theme?: ThemeMode,
+  ) => Promise<string>;
   focusNode: (id: NodeId) => void;
   focusPage: (id: NodeId) => void;
   /** 适配当前活动页（与缩放菜单里的「适配活动页」同一条路径） */

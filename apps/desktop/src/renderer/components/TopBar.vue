@@ -278,6 +278,18 @@ onBeforeUnmount(() => {
       >
         <Icon name="panels" />
       </button>
+      <button
+        class="icon theme-toggle"
+        :class="{ on: ui.previewTheme !== null }"
+        :disabled="!ui.docOpen"
+        v-tip="{
+          label: t(ui.theme === 'dark' ? 'toolbar.themeToLight' : 'toolbar.themeToDark'),
+          shortcut: keyLabel('view.toggleTheme'),
+        }"
+        @click="runAction('view.toggleTheme')"
+      >
+        <Icon :name="ui.theme === 'dark' ? 'sun' : 'moon'" />
+      </button>
       <button class="icon" :disabled="!ui.docOpen" v-tip="{ label: t('toolbar.present'), shortcut: keyLabel('view.present') }" @click="present">
         <Icon name="play" />
       </button>

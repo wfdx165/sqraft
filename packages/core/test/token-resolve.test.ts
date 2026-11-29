@@ -20,7 +20,7 @@ describe("数值 Token：读时解析", () => {
   it("单值 Token 覆盖字面量；缺失或类型不对回退", () => {
     const { store } = setup();
     defineNumber(store, "size/body", 18);
-    store.doc.tokens["color/x"] = { type: "color", value: "#fff" };
+    store.doc.tokens["color/x"] = { type: "color", values: { light: "#fff"  } };
 
     const resolved = resolveNumericStyle(store.doc, {
       fontSize: 12,
@@ -182,7 +182,7 @@ describe("数值 Token：改名与删除", () => {
 
     store.undo();
     const restored = store.doc.nodes[node.id];
-    expect(store.doc.tokens["size/a"]).toEqual({ type: "number", value: 10 });
+    expect(store.doc.tokens["size/a"]).toEqual({ type: "number", values: { light: 10  } });
     expect(restored.style.fontSizeToken).toBe("size/a");
     expect(restored.style.cornerRadiusTokens?.topLeft).toBe("size/a");
     expect(restored.layout?.paddingTokens?.left).toBe("size/a");
@@ -221,7 +221,7 @@ describe("数值 Token：边界与标记", () => {
     const marks: Array<boolean> = [];
     const stop = store.subscribe((_state, changed) => marks.push(changed.has(NUMERIC_TOKEN_CHANGED)));
     defineNumber(store, "space/a", 10);
-    store.doc.tokens["color/a"] = { type: "color", value: "#000" };
+    store.doc.tokens["color/a"] = { type: "color", values: { light: "#000"  } };
     store.apply({ type: "token.define", params: { path: "color/a", tokenType: "color", value: "#111" } }, "token");
     stop();
     expect(marks).toEqual([true, false]);

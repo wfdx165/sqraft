@@ -13,6 +13,8 @@ import {
   type LayoutSpec,
   type NodeStyle,
   type Padding,
+  type TokenType,
+  type TokenValue,
 } from "./model";
 import type { VectorContour } from "./vector";
 
@@ -137,8 +139,30 @@ export function migrateDoc(state: DocState, fromVersion = state.formatVersion ??
     migrateV11to12(state);
     version = 12;
   }
+  // 13：Token 从单值 `value` 升级为按主题分列 `values`（ADR-0042）。
+  //     旧值原样搬进 light，不补 dark、不注入默认色——迁移后外观必须逐节点不变。
+  if (version < 13) {
+    migrateV12to13(state);
+    version = 13;
+  }
   state.formatVersion = CURRENT_FORMAT_VERSION;
   return state;
+}
+
+/** 12 → 13：Token 单值 → 按主题分列；文档补 `defaultTheme`（ADR-0042）。 */
+function migrateV12to13(state: DocState): void {
+  const tokens = state.tokens ?? {};
+  for (const entry of Object.values(tokens)) {
+    if (!entry || typeof entry !== "object") continue;
+    const legacy = entry as unknown as { type: TokenType; value?: unknown; values?: { light: TokenValue } };
+    // 幂等：已经是新形状就跳过（手改过的文件可能混着两种）
+    if (legacy.values) continue;
+    legacy.values = { light: legacy.value as TokenValue };
+    delete (legacy as { value?: unknown }).value;
+  }
+  state.tokens = tokens;
+  // 缺省与非法值一律归到 light；这里是归一化，不是"替用户挑一个"
+  state.defaultTheme = state.defaultTheme === "dark" ? "dark" : "light";
 }
 
 /** 11 → 12：单轮廓路径包成 `contours`，填充规则缺省 `nonzero`。 */

@@ -18,6 +18,7 @@ import {
   type DocNode,
   type NodeId,
   type TokenEntry,
+  type TokenValue,
 } from "@sqraft/core";
 import { MAX_ASSET_BYTES, allAssets, hasAsset, putAsset } from "../assets";
 import { docStore, select, ui } from "../store";
@@ -174,7 +175,18 @@ export async function pasteNodesFromClipboard(deps: PasteDeps): Promise<boolean>
   // Token：缺的补上定义，同名不同值保留目标文档的值（不覆盖设计系统）
   for (const [path, entry] of Object.entries(safe.tokens)) {
     if (docStore.doc.tokens[path]) continue;
-    commands.push({ type: "token.define", params: { path, tokenType: entry.type, value: entry.value } });
+    const values = tokenValuesOf(entry);
+    // 认不出的条目直接丢：宁可少补一个 Token，也不让整次粘贴失败
+    if (!values) continue;
+    commands.push({
+      type: "token.define",
+      params: {
+        path,
+        tokenType: entry.type,
+        value: values.light,
+        ...(values.dark !== undefined ? { darkValue: values.dark } : {}),
+      },
+    });
   }
   const newRoots: NodeId[] = [];
   for (const rootId of safe.rootIds) {
@@ -290,6 +302,19 @@ function sanitizePayload(payload: ClipboardPayload): ClipboardPayload | null {
     tokens: payload.tokens && typeof payload.tokens === "object" ? payload.tokens : {},
     assets: payload.assets && typeof payload.assets === "object" ? payload.assets : {},
   };
+}
+
+/**
+ * 载荷里的 Token 取值：0.1.2（格式 13 之前）是单值 `{ type, value }`，
+ * 之后是按模式分列的 `values`。`PAYLOAD_VERSION` 没为格式 13 升级，所以旧载荷
+ * 仍然能通过校验——这里必须两种都认，否则粘贴会整次抛错。
+ */
+function tokenValuesOf(entry: unknown): { light: TokenValue; dark?: TokenValue } | null {
+  if (!entry || typeof entry !== "object") return null;
+  const modern = (entry as TokenEntry).values;
+  if (modern) return modern;
+  const legacy = (entry as { value?: unknown }).value;
+  return legacy === undefined ? null : { light: legacy as TokenValue };
 }
 
 function isNodePayload(value: unknown): value is ClipboardPayload {
