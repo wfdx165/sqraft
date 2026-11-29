@@ -17,10 +17,10 @@ change gets merged.
 
 | Tool | Version | Notes |
 |---|---|---|
-| macOS | Apple Silicon | Intel Macs are not supported |
+| macOS | 11.7+ | Apple Silicon and Intel are both supported |
 | Windows | 10 22H2+ / 11, x64 | ARM64 Windows is not supported |
 | Node.js | 22.12.0 | see `.nvmrc` |
-| pnpm | 10.33.4 | `packageManager` in `package.json` |
+| pnpm | 12.23.0 | `packageManager` in `package.json` |
 
 The Electron binary is downloaded on the first `pnpm install` /
 `pnpm dev`, so the first run is slow.
@@ -34,7 +34,7 @@ pnpm test     # vitest in @sqraft/core, @sqraft/ai-tools, @sqraft/desktop
 pnpm build    # type check (main / preload / renderer) + production bundle
 ```
 
-Packaging runs on the host platform: macOS produces the arm64 dmg + zip
+Packaging runs on the host platform: macOS produces the arm64 and x64 dmg + zip
 (signed with a Developer ID certificate and notarized by Apple), Windows
 produces the x64 NSIS installer (unsigned). `pnpm dist` therefore needs a
 Developer ID certificate and Apple notarization credentials on the build
@@ -42,8 +42,15 @@ machine; use `pnpm dist:dir` for an unsigned local package. Cross-compiling is
 not supported (the Windows installer must be built and checked on Windows):
 
 ```bash
-pnpm dist     # macOS: arm64 dmg + zip; Windows: Sqraft-Setup-<version>.exe
+pnpm dist     # macOS: arm64 + x64 dmg + zip; Windows: Sqraft-Setup-<version>.exe
 ```
+
+The first `pnpm dist` on a machine also downloads the Electron runtime (one zip
+per target architecture, ~130 MB each) into electron-builder's own cache.
+`electron-builder.yml` points `electronDownload.mirror` at the npmmirror
+mirror, so this works without reaching github.com; if that mirror is unreachable
+from your network, override it there (a config value takes precedence over the
+`ELECTRON_MIRROR` environment variable).
 
 ## Project layout
 

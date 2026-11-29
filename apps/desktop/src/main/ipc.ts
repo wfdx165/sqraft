@@ -7,22 +7,32 @@ import {
   type ExportMatrixRequest,
   type ExportMatrixResult,
   type ExportSettings,
+  type FileStat,
   type OpenFileResult,
   type OverwriteChoice,
+  type RecentThumbnailRequest,
   type SaveAsRequest,
   type SaveAsResult,
   type SaveFileRequest,
   type SaveFileResult,
   type UnsavedChoice,
 } from "../shared/ipc";
-import { mtimeChanged, mtimeOf, writeFileAtomic } from "./files";
+import { mtimeChanged, mtimeOf, samePath, writeFileAtomic } from "./files";
 import { stageDocument } from "./doc-stream";
 import { basename, dirname, join } from "node:path";
+import { stat } from "node:fs/promises";
 import { logApp, logRenderer } from "./mcp/log";
+import {
+  THUMBNAIL_DIR,
+  pruneThumbnails,
+  recentEntries,
+  writeThumbnail,
+} from "./thumbnails";
 import {
   exportPreferences,
   gradientPresetPreferences,
   setGradientPresetPreferences,
+  clearRecentFiles,
   flushPendingOpen,
   forgetRecentFile,
   listRecentFiles,
@@ -40,6 +50,22 @@ const SQRAFT_FILTER = () => [{ name: t("fileFilter.sqraft"), extensions: ["sqraf
 
 function windowOf(sender: Electron.WebContents): BrowserWindow | undefined {
   return BrowserWindow.fromWebContents(sender) ?? undefined;
+}
+
+/** 封面缓存目录：userData/thumbnails（与链接图的 image-cache 分开）。 */
+function thumbnailDir(): string {
+  return join(app.getPath("userData"), THUMBNAIL_DIR);
+}
+
+/** 写封面失败不能影响保存：只记一行日志。 */
+async function rememberThumbnail(path: string, mtimeMs: number, bytes: Uint8Array | undefined): Promise<void> {
+  if (!bytes || bytes.length === 0) return;
+  try {
+    await writeThumbnail(thumbnailDir(), path, mtimeMs, bytes);
+    await pruneThumbnails(thumbnailDir(), listRecentFiles());
+  } catch (error) {
+    logApp("warn", "thumbnail write failed", { path, error: messageOf(error) });
+  }
 }
 
 function messageOf(error: unknown): string {
@@ -82,6 +108,21 @@ export function registerFileChannels(): void {
       logApp("error", "file/open failed", { path, error: messageOf(error), ms: Date.now() - started });
       return { status: "error", message: t("error.readFile", { detail: messageOf(error) }) };
     }
+  });
+
+  // 外部改动检测：只 stat，不读内容；单个失败按"不存在"回报，不整体失败
+  ipcMain.handle(CHANNELS.fileStat, async (_event, rawPaths: unknown): Promise<FileStat[]> => {
+    const paths = Array.isArray(rawPaths) ? rawPaths.filter((path): path is string => typeof path === "string") : [];
+    return Promise.all(
+      paths.map(async (path) => {
+        try {
+          const info = await stat(path);
+          return { path, exists: true, mtimeMs: info.mtimeMs };
+        } catch {
+          return { path, exists: false, mtimeMs: 0 };
+        }
+      }),
+    );
   });
 
   ipcMain.handle(CHANNELS.fileOpenPath, async (_event, path: string): Promise<OpenFileResult> => {
@@ -135,9 +176,36 @@ export function registerFileChannels(): void {
     flushPendingOpen();
   });
 
-  ipcMain.handle(CHANNELS.recentList, async () =>
-    listRecentFiles().map((path) => ({ path, name: path.split(/[\\/]/).pop() ?? path })),
+  // Home 上的 ⌘W：关窗口仍由 close-guard 拦（有未保存改动时先问渲染层）
+  ipcMain.on(CHANNELS.appCloseWindow, () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    logApp("info", "close window requested");
+    win?.close();
+  });
+
+  ipcMain.handle(CHANNELS.appRevealPath, async (_event, path: unknown) => {
+    if (typeof path !== "string" || !path) return;
+    shell.showItemInFolder(path);
+  });
+
+  ipcMain.handle(CHANNELS.recentList, async () => recentEntries(thumbnailDir(), listRecentFiles()));
+
+  ipcMain.handle(
+    CHANNELS.recentThumbnail,
+    async (_event, request: RecentThumbnailRequest): Promise<void> => {
+      if (!request || typeof request.path !== "string" || !request.path) return;
+      if (typeof request.mtimeMs !== "number" || !Number.isFinite(request.mtimeMs)) return;
+      await rememberThumbnail(request.path, request.mtimeMs, request.bytes);
+    },
   );
+
+  ipcMain.handle(CHANNELS.recentClear, async (): Promise<void> => {
+    const before = listRecentFiles().length;
+    await clearRecentFiles();
+    // 列表空了，封面也没有归属：一并删掉，别在 userData 里留孤儿
+    await pruneThumbnails(thumbnailDir(), []).catch(() => undefined);
+    logApp("info", "recent clear", { removed: before });
+  });
 
   ipcMain.on(CHANNELS.fileDropped, (_event, path: string) => {
     if (typeof path === "string" && path) {
@@ -162,6 +230,7 @@ export function registerFileChannels(): void {
         return { status: "conflict", mtimeMs: current ?? 0 };
       }
       const mtimeMs = await writeFileAtomic(request.path, request.bytes);
+      await rememberThumbnail(request.path, mtimeMs, request.thumbnail);
       logApp("info", "file/save ok", { path: request.path, bytes: size, mtimeMs, ms: Date.now() - started });
       return { status: "ok", mtimeMs };
     } catch (error) {
@@ -185,8 +254,18 @@ export function registerFileChannels(): void {
       return { status: "canceled" };
     }
     try {
+      // 另存为可能选到另一个标签已经在编辑的文件：两边各有撤销栈，后保存的会覆盖前一个。
+      // 在写盘之前拦住，文件保持原样，让用户换个名字或先关掉那个标签。
+      const otherPaths = Array.isArray(request.otherPaths)
+        ? request.otherPaths.filter((path): path is string => typeof path === "string" && path.length > 0)
+        : [];
+      if (otherPaths.some((path) => samePath(path, result.filePath))) {
+        logApp("warn", "file/save-as already open", { path: result.filePath, others: otherPaths.length });
+        return { status: "conflict", path: result.filePath, name: basename(result.filePath) };
+      }
       const mtimeMs = await writeFileAtomic(result.filePath, request.bytes);
       await touchRecentFile(result.filePath);
+      await rememberThumbnail(result.filePath, mtimeMs, request.thumbnail);
       logApp("info", "file/save-as ok", {
         path: result.filePath,
         bytes: request.bytes?.length ?? 0,
@@ -279,22 +358,32 @@ export function registerFileChannels(): void {
 
   // 同一时刻只允许一个"未保存"框：渲染层若有多个监听（dev 热更新残留）同时请求，
   // 复用同一个结果，避免多个 sheet 叠在一起、用户被迫连点几次。
-  ipcMain.handle(CHANNELS.dialogUnsaved, (event): Promise<UnsavedChoice> => {
+  ipcMain.handle(CHANNELS.dialogUnsaved, (event, rawNames: unknown): Promise<UnsavedChoice> => {
+    const names = Array.isArray(rawNames)
+      ? rawNames.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+      : [];
+    const many = names.length > 1;
     if (unsavedDialog) {
       if (!app.isPackaged) console.info("[close] 已有保存对话框，复用同一个结果");
-      logApp("info", "dialog/unsaved reused");
+      logApp("info", "dialog/unsaved reused", { names: names.length });
       return unsavedDialog;
     }
     if (!app.isPackaged) console.info("[close] 打开保存对话框");
-    logApp("info", "dialog/unsaved open");
+    logApp("info", "dialog/unsaved open", { names: names.length });
     const window = windowOf(event.sender);
     const options: Electron.MessageBoxOptions = {
       type: "warning",
-      buttons: [t("common.save"), t("common.dontSave"), t("common.cancel")],
+      buttons: many
+        ? [t("dialog.saveAll"), t("dialog.dontSaveAll"), t("common.cancel")]
+        : [t("common.save"), t("common.dontSave"), t("common.cancel")],
       defaultId: 0,
       cancelId: 2,
-      message: t("dialog.unsavedMessage"),
-      detail: t("dialog.unsavedDetail"),
+      message: many
+        ? t("dialog.unsavedMany", { count: names.length })
+        : names.length === 1
+          ? t("dialog.unsavedOne", { name: names[0]! })
+          : t("dialog.unsavedMessage"),
+      detail: many ? `${t("dialog.unsavedManyDetail")}\n\n${names.join("\n")}` : t("dialog.unsavedDetail"),
     };
     unsavedDialog = (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
       .then((result) => {

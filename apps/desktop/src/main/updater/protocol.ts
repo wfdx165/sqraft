@@ -18,10 +18,17 @@ export class UpdateManifestError extends Error {
   }
 }
 
-/** 自动安装用的平台资产键：只有 macOS arm64 会下载并替换（ADR-0029）。 */
-export const MAC_ARM64_ASSET = "mac-arm64";
-/** 同一版本的手动安装包，给"没装更新器"的用户与回滚用。 */
-export const MAC_ARM64_DMG_ASSET = "mac-arm64-dmg";
+/**
+ * macOS 可自动安装的资产键：按 `process.arch` 选（ADR-0046）。
+ * 清单里另有 `<key>-dmg`（同一版本的手动安装包，给没装更新器与新装用户），
+ * 客户端不读它，所以这里不强制要求。
+ */
+export const MAC_ASSET_KEYS = ["mac-arm64", "mac-x64"] as const;
+
+/** 当前架构对应的资产键；未知架构返回 null（调用方退化为“只提示”）。 */
+export function macAssetKey(arch: string): string | null {
+  return arch === "arm64" || arch === "x64" ? `mac-${arch}` : null;
+}
 // Windows 的 `win-x64`（Setup.exe）由 release.mjs 写入；客户端只读 version 做提示，
 // 这个键留给以后接静默安装（ADR-0033）——不要在 requireAsset 里强制要求它。
 
@@ -36,9 +43,16 @@ export interface LatestManifest {
   publishedAt: string | null;
   notes: string | null;
   assets: Record<string, UpdateAsset>;
+  /**
+   * 可选：运行该版本所需的最低 macOS 版本（如 `"12.0"`）。
+   * 缺省 = 不限制；客户端必须在清单填值之前就认识它，否则老系统用户会白下载一次。
+   */
+  minOS: string | null;
 }
 
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+/** macOS 版本号：允许 `12` / `12.0` / `12.0.1`，不允许预发布串。 */
+const MIN_OS_PATTERN = /^\d+(?:\.\d+){0,2}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 
 /** 拆成三段数字 + 预发布串；非法段按 0 处理，保证比较不抛错。 */
@@ -111,9 +125,20 @@ export function parseLatest(raw: unknown): LatestManifest {
     const asset = asAsset(value);
     if (asset) assets[key] = asset;
   }
-  if (!assets[MAC_ARM64_ASSET]) throw new UpdateManifestError("update.manifestAsset");
+  if (!MAC_ASSET_KEYS.some((key) => assets[key])) throw new UpdateManifestError("update.manifestAsset");
 
   const publishedAt = typeof record.publishedAt === "string" ? record.publishedAt : null;
   const notes = typeof record.notes === "string" && record.notes.trim() ? record.notes : null;
-  return { version, publishedAt, notes, assets };
+
+  // minOS 可选：JSON 里省略或写 null 都表示不限制；写了字符串就必须是合法的 macOS 版本号
+  let minOS: string | null = null;
+  if (record.minOS !== undefined && record.minOS !== null) {
+    const value = typeof record.minOS === "string" ? record.minOS.trim() : "";
+    if (!value || !MIN_OS_PATTERN.test(value)) {
+      throw new UpdateManifestError("update.manifestMinOS", { value: String(record.minOS) });
+    }
+    minOS = value;
+  }
+
+  return { version, publishedAt, notes, assets, minOS };
 }

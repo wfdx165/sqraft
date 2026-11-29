@@ -538,7 +538,6 @@ describe("AI 工具：自动布局与排版", () => {
       opacity: 0.5,
       fontSize: 24,
       fontWeight: 700,
-      textAlignment: "center",
       textAlign: "center",
       lineHeight: 32,
       lineHeightUnit: "px",
@@ -680,7 +679,6 @@ describe("图片工具", () => {
 
   function host(calls: string[]) {
     return {
-      newDocument: async () => true,
       addImage: async (data: string) => {
         calls.push(data);
         return { assetId: "asset-1", width: 640, height: 480 };
@@ -909,7 +907,6 @@ describe("AI 工具：页面", () => {
     const store = new DocStore(createEmptyDoc());
     const activated: string[] = [];
     const run = makeExecutor(store, async () => "", () => null, undefined, {
-      newDocument: async () => true,
       activatePage: (pageId) => activated.push(pageId),
     });
     const res = await call(run, "create_page", { name: "详情" });
