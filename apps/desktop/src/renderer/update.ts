@@ -21,6 +21,7 @@ export const updateUi = reactive<UpdateState>({
   readyAt: null,
   supported: false,
   autoDownload: true,
+  proxyHint: false,
 });
 
 function apply(next: UpdateState): void {

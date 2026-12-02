@@ -8,7 +8,15 @@
  * `store.ts` 的 `activateTab()`，因为那一步要搬 `ui` 字段并重绘画布。
  */
 import { markRaw, reactive, shallowReactive } from "vue";
-import { DocStore, createEmptyDoc, firstPageId, type DocState, type NodeId, type PageGroupId } from "@sqraft/core";
+import {
+  DocStore,
+  createEmptyDoc,
+  firstPageId,
+  type DocState,
+  type NodeId,
+  type PageGroupId,
+  type ThemeMode,
+} from "@sqraft/core";
 
 export type ToolKind = "select" | "frame" | "rect" | "ellipse" | "triangle" | "line" | "path" | "text";
 export type PanelTab = "pages" | "tokens" | "components";
@@ -53,6 +61,8 @@ export interface TabViewState {
   inspectorTab: InspectorTab;
   /** 首次激活前为 null：那时走「切页即适配」 */
   viewport: { x: number; y: number; zoom: number } | null;
+  /** 主题预览（ADR-0042）：覆盖文档默认主题，不落盘、不进撤销栈 */
+  previewTheme: ThemeMode | null;
   /** agent 变更清单的内存快照；切回来时恢复 */
   agentReport: {
     changes: unknown[];
@@ -85,6 +95,7 @@ function emptyView(state: DocState | null): TabViewState {
     panelTab: "pages",
     inspectorTab: "design",
     viewport: null,
+    previewTheme: null,
     agentReport: { changes: [], diagnostics: [], total: 0 },
   };
 }

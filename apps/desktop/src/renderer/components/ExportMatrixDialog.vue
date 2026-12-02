@@ -4,8 +4,10 @@
  * 设置会由主进程写进偏好，下次打开沿用。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { themeOf } from "@sqraft/core";
 import type { ExportSettings } from "../../shared/ipc";
 import { t } from "../i18n";
+import { docStore, ui } from "../store";
 import { exportSelectionMatrix } from "../canvas/export-selection";
 
 const emit = defineEmits<{ close: [] }>();
@@ -34,6 +36,34 @@ function onKey(event: KeyboardEvent): void {
 }
 
 const canExport = computed(() => !busy.value && scales.value.size > 0);
+
+/**
+ * 主题提示（ADR-0042 §9）：对话框不放主题选择器——一次导出多个画板时
+ * "一个下拉框选主题"必然和画板覆盖打架。只在结果可能出乎意料时给一行只读说明。
+ */
+const themeHint = computed(() => {
+  void ui.version;
+  const previewing = ui.previewTheme !== null;
+  const selection = ui.selection.filter((id) => docStore.doc.nodes[id]?.type !== "page");
+  const roots = selection.length > 0 ? selection : ui.activePageId ? [ui.activePageId] : [];
+  const overridden = roots.filter((id) => {
+    const node = docStore.doc.nodes[id];
+    return Boolean(node?.themeMode) || (node?.type === "page" && themeOf(docStore.doc, id) !== ui.theme);
+  });
+  const previewLabel = (): string => {
+    const label = ui.theme === "dark" ? t("tokens.themeDark") : t("tokens.themeLight");
+    return t("exportMatrix.themeHint", { theme: label });
+  };
+  if (roots.length === 0) return previewing ? previewLabel() : "";
+  // 每个根都固定了自己的主题：预览对他们完全无效，必须说清楚
+  if (overridden.length === roots.length) {
+    return t("exportMatrix.themePinned", { count: String(roots.length) });
+  }
+  if (overridden.length > 0) {
+    return t("exportMatrix.themeMixed", { count: String(overridden.length) });
+  }
+  return previewing ? previewLabel() : "";
+});
 
 function toggleScale(scale: number): void {
   if (busy.value) return;
@@ -94,6 +124,7 @@ async function confirm(): Promise<void> {
         </button>
       </section>
 
+      <p v-if="themeHint" class="hint theme-hint">{{ themeHint }}</p>
       <p class="hint">{{ t("exportMatrix.hint") }}</p>
 
       <footer>

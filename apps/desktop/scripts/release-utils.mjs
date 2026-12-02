@@ -94,21 +94,29 @@ export function minOSProblems({ minOS, floors }) {
     : [];
 }
 
-/** macOS 产物命名：`Sqraft-<version>-<arch>.dmg` / `.zip`（见 electron-builder.yml 的 artifactName）。 */
+/**
+ * macOS 产物命名：0.1.3 起是 `Sqraft-<version>-macos-<arch>.dmg` / `.zip`；
+ * 0.1.2 及以前没有平台段，保留旧后缀以便 `dist:resume` / 演练仍能认旧产物。
+ */
 export function pickMacDmg(names, version, arch) {
-  return names.find((name) => name.endsWith(`-${version}-${arch}.dmg`)) ?? null;
+  const suffixes = [`-${version}-macos-${arch}.dmg`, `-${version}-${arch}.dmg`];
+  return names.find((name) => suffixes.some((suffix) => name.endsWith(suffix))) ?? null;
 }
 
 export function pickMacZip(names, version, arch) {
-  const suffixes = [`-${version}-${arch}.zip`];
+  const suffixes = [`-${version}-macos-${arch}.zip`, `-${version}-${arch}.zip`];
   // 0.1.1 及以前只有 arm64，zip 默认名带 -mac；保留兼容，避免旧产物认不出来
   if (arch === "arm64") suffixes.push(`-${version}-arm64-mac.zip`);
   return names.find((name) => suffixes.some((suffix) => name.endsWith(suffix))) ?? null;
 }
 
-/** Windows NSIS 安装包：`Sqraft-Setup-0.0.5.exe`（见 electron-builder.yml 的 artifactName）。 */
-export function pickWinSetup(names, version) {
-  return names.find((name) => name.endsWith(`-Setup-${version}.exe`)) ?? null;
+/** Windows NSIS 安装包：0.1.3 起是 `Sqraft-<version>-windows-<arch>-setup.exe`，旧名兼容。 */
+export function pickWinSetup(names, version, arch = "x64") {
+  const suffixes = [
+    `-${version}-windows-${arch}-setup.exe`,
+    `-Setup-${version}.exe`,
+  ];
+  return names.find((name) => suffixes.some((suffix) => name.endsWith(suffix))) ?? null;
 }
 
 /**

@@ -11,7 +11,7 @@ export type NodeId = string;
 export type PageGroupId = string;
 
 /** 当前文件格式版本：新增字段时 +1，并在 migrate 里补一段迁移。 */
-export const CURRENT_FORMAT_VERSION = 13;
+export const CURRENT_FORMAT_VERSION = 14;
 
 /** 节点类型的运行时真源（类型与搜索白名单都从这里取，避免两处手抄）。 */
 export const NODE_TYPES = [
@@ -344,6 +344,8 @@ export interface DocNode {
   guides?: { x: number[]; y: number[] };
   /** 所属页面分组：仅 page 使用，缺省表示未分组 */
   groupId?: PageGroupId;
+  /** 主题覆盖：仅 page / frame 可带，缺省即继承（ADR-0042） */
+  themeMode?: ThemeMode;
   /** 演示模式的滚动方向：仅 page 使用，缺省 none */
   scrollDirection?: ScrollDirection;
   /** 原型链接：只有页面子树里的节点可以持有（见 interaction.ts） */
@@ -364,9 +366,87 @@ export interface DocNode {
 /** Token 类型：颜色、数值、渐变（ADR-0039）。 */
 export type TokenType = "color" | "number" | "gradient";
 
+/** Token 主题模式：v1 只有浅色 / 深色；键是字符串，为将来的第二条轴留位（ADR-0042）。 */
+export type ThemeMode = "light" | "dark";
+
+/** 同类型 Token 别名：运行时解析，写入时不展开。 */
+export interface TokenAlias {
+  alias: string;
+}
+
+/** Token 的一个取值：颜色字符串、数值、渐变，或指向同类型 Token 的别名。 */
+export type TokenValue = string | number | GradientValue | TokenAlias;
+
 export interface TokenEntry {
   type: TokenType;
-  value: string | number | GradientValue;
+  /** `light` 必填；`dark` 缺省即与 `light` 同值。数值 Token 只允许 `light`。 */
+  values: { light: TokenValue; dark?: TokenValue };
+}
+
+/** 别名链上限：成环或超深一律按断链处理（ADR-0042）。 */
+export const MAX_TOKEN_ALIAS_DEPTH = 8;
+
+export function isTokenAlias(value: unknown): value is TokenAlias {
+  return Boolean(value) && typeof value === "object" && typeof (value as { alias?: unknown }).alias === "string";
+}
+
+/** 某个模式下 Token 的原始取值（可能是别名对象）；`dark` 缺省回退 `light`。 */
+export function tokenValueOf(entry: TokenEntry | undefined, mode: ThemeMode = "light"): TokenValue | undefined {
+  const values = entry?.values;
+  // 手改坏或半迁移的文件可能没有 values：按"没有值"处理，由调用方走回退 / 洋红
+  if (!values) return undefined;
+  return values[mode] ?? values.light;
+}
+
+/**
+ * 条目的两列取值，兼容半迁移 / 手改坏的条目：没有 `values` 时回落到旧的单值 `value`。
+ *
+ * 读路径用 `tokenValueOf`（拿不到就当没有，画洋红）；**写路径**要用这个——
+ * 撤销一个删除、改一条坏条目都必须能把原值原样写回去，不能因为缺 `values` 抛 TypeError。
+ */
+export function tokenColumnsOf(entry: TokenEntry | undefined): { light?: TokenValue; dark?: TokenValue } {
+  if (!entry) return {};
+  if (entry.values) return entry.values;
+  const legacy = (entry as unknown as { value?: TokenValue }).value;
+  return legacy === undefined ? {} : { light: legacy };
+}
+
+/** 别名解析结果：调用方据此决定画洋红还是正常渲染。 */
+export type TokenResolution =
+  | { kind: "value"; value: Exclude<TokenValue, TokenAlias>; entry: TokenEntry; via: string[] }
+  | { kind: "missing"; at: string; chain: string[] }
+  | { kind: "cycle"; chain: string[] }
+  | { kind: "type"; expected: TokenType; found: TokenType };
+
+/**
+ * 沿别名链解析一个 Token 的取值。
+ *
+ * `expected` 给定时，链上每一层都必须是该类型；成环、超过 `MAX_TOKEN_ALIAS_DEPTH`
+ * 或目标不存在都不抛错——渲染要能画出洋红并让诊断报告问题，而不是崩掉。
+ */
+export function resolveTokenValue(
+  state: DocState,
+  path: string,
+  mode: ThemeMode = "light",
+  expected?: TokenType,
+): TokenResolution {
+  const chain: string[] = [];
+  let current = path;
+  for (let depth = 0; depth <= MAX_TOKEN_ALIAS_DEPTH; depth += 1) {
+    if (chain.includes(current)) return { kind: "cycle", chain: [...chain, current] };
+    const entry = state.tokens[current];
+    if (!entry) return { kind: "missing", at: current, chain };
+    if (expected && entry.type !== expected) return { kind: "type", expected, found: entry.type };
+    const value = tokenValueOf(entry, mode);
+    chain.push(current);
+    if (value === undefined) return { kind: "missing", at: current, chain };
+    if (!isTokenAlias(value)) {
+      return { kind: "value", value: value as Exclude<TokenValue, TokenAlias>, entry, via: chain };
+    }
+    current = value.alias;
+  }
+  // 超过 8 层：与成环同样处理
+  return { kind: "cycle", chain };
 }
 
 /** 文档里引用的一份字体（字节在 `.sqraft` 的 `fonts/` 里，按内容哈希命名）。 */
@@ -403,6 +483,7 @@ export interface DocState {
   /** 页面分组列表（有序，缺省为空） */
   pageGroups?: PageGroup[];
   /** Token 表：key 形如 "color/primary"（单一取值，无模式） */
+  /** Token 表：key 形如 "color/primary"；取值按主题模式分列（ADR-0042） */
   tokens: Record<string, TokenEntry>;
   /** 字体表：导入并嵌入文档的字体（缺省为空） */
   fonts?: FontEntry[];
@@ -411,6 +492,8 @@ export interface DocState {
    * 缺省 false = 保持 ADR-0024 的宽松行为；只约束 MCP 写入，不拦 UI 手选色。
    */
   strictTokens?: boolean;
+  /** 文档默认主题（ADR-0042）：颜色 Token 缺省解析用的模式，缺省 light */
+  defaultTheme?: ThemeMode;
 }
 
 let idCounter = 0;
@@ -472,6 +555,7 @@ export function createEmptyDoc(): DocState {
     pageGroups: [],
     tokens: {},
     strictTokens: false,
+    defaultTheme: "light",
   };
 }
 
@@ -490,16 +574,23 @@ export function createDocWithPage(name = "页面 1"): DocState {
   return doc;
 }
 
-/** 解析纯色 Paint → 具体 CSS 值；渐变（含渐变 Token）返回 undefined（用 resolvePaintSpec 拿完整描述）。 */
-export function resolvePaint(state: DocState, paint: Paint | null | undefined): string | undefined {
+/**
+ * 解析纯色 Paint → 具体 CSS 值；渐变（含渐变 Token）返回 undefined（用 resolvePaintSpec 拿完整描述）。
+ * `mode` 决定读 Token 的哪一列；别名链在这里展开。
+ */
+export function resolvePaint(
+  state: DocState,
+  paint: Paint | null | undefined,
+  mode: ThemeMode = "light",
+): string | undefined {
   if (!paint || isGradientPaint(paint)) return undefined;
   if (paint.token) {
-    const entry = state.tokens[paint.token];
-    if (!entry) return "#ff00ff"; // 缺失 Token 用洋红示警
+    const resolved = resolveTokenValue(state, paint.token, mode);
+    if (resolved.kind !== "value") return "#ff00ff"; // 缺失 / 断链 / 环用洋红示警
     // 渐变 Token 没有单一颜色，交给 resolvePaintSpec；数值 Token 塞进填充同样是脏数据
-    if (entry.type === "gradient") return undefined;
-    if (entry.type !== "color") return "#ff00ff";
-    return String(entry.value);
+    if (resolved.entry.type === "gradient") return undefined;
+    if (resolved.entry.type !== "color" || typeof resolved.value !== "string") return "#ff00ff";
+    return resolved.value;
   }
   return paint.value;
 }
@@ -526,34 +617,42 @@ function clamp01(value: number): number {
 }
 
 /** 把 Paint 解析成后端可绘制的东西：纯色字符串或已解析 stop 的渐变。 */
-export function resolvePaintSpec(state: DocState, paint: Paint | null | undefined): ResolvedPaint | undefined {
+export function resolvePaintSpec(
+  state: DocState,
+  paint: Paint | null | undefined,
+  mode: ThemeMode = "light",
+): ResolvedPaint | undefined {
   if (!paint) return undefined;
   if (isGradientPaint(paint)) {
-    const gradient = resolveGradient(state, paint);
+    const gradient = resolveGradient(state, paint, mode);
     return gradient ? { type: "gradient", gradient } : undefined;
   }
   if (paint.token) {
-    const entry = state.tokens[paint.token];
-    if (!entry) return { type: "solid", color: "#ff00ff" };
-    if (entry.type === "gradient") {
+    const resolved = resolveTokenValue(state, paint.token, mode);
+    if (resolved.kind !== "value") return { type: "solid", color: "#ff00ff" };
+    if (resolved.entry.type === "gradient") {
       // Token 值可能来自手改的文件：形状不合法时与"缺失"同样处理
-      if (!isGradientValue(entry.value)) return { type: "solid", color: "#ff00ff" };
-      const gradient = resolveGradient(state, entry.value);
+      if (!isGradientValue(resolved.value)) return { type: "solid", color: "#ff00ff" };
+      const gradient = resolveGradient(state, resolved.value, mode);
       return gradient ? { type: "gradient", gradient } : { type: "solid", color: "#ff00ff" };
     }
     // 数值 Token 用在填充上：洋红示警（诊断给出 TOKEN_TYPE）
-    if (entry.type !== "color") return { type: "solid", color: "#ff00ff" };
-    return { type: "solid", color: String(entry.value) };
+    if (resolved.entry.type !== "color") return { type: "solid", color: "#ff00ff" };
+    return { type: "solid", color: String(resolved.value) };
   }
   return paint.value ? { type: "solid", color: paint.value } : undefined;
 }
 
 /** 渐变 → 解析后的描述；色标不足 2 个返回 undefined。 */
-export function resolveGradient(state: DocState, gradient: GradientValue): ResolvedGradient | undefined {
+export function resolveGradient(
+  state: DocState,
+  gradient: GradientValue,
+  mode: ThemeMode = "light",
+): ResolvedGradient | undefined {
   const stops: ResolvedGradientStop[] = [];
   for (const stop of gradient.stops) {
     if (!stop || typeof stop.offset !== "number") continue;
-    const color = resolvePaint(state, stop.color);
+    const color = resolvePaint(state, stop.color, mode);
     if (!color) continue;
     stops.push({ offset: clamp01(stop.offset), color });
   }

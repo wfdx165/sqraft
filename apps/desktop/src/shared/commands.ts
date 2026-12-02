@@ -72,6 +72,7 @@ export const COMMAND_IDS = [
   "view.toggleSnap",
   "view.toggleGuides",
   "view.panels",
+  "view.toggleTheme",
   "view.present",
   "focus.pageSearch",
   "file.new",
@@ -160,6 +161,7 @@ export const COMMANDS: readonly AppCommand[] = [
   { id: "view.toggleSnap", labelKey: "menu.enableSnap", group: "view", owner: "renderer", default: "⌘⌥'", requires: "doc", menu: true },
   { id: "view.toggleGuides", labelKey: "menu.showGuides", group: "view", owner: "renderer", default: "⌘;", requires: "doc", menu: true },
   { id: "view.panels", labelKey: "shortcut.togglePanels", menuLabelKey: "menu.togglePanels", group: "view", owner: "renderer", default: "⌘\\", requires: "doc", menu: true },
+  { id: "view.toggleTheme", labelKey: "shortcut.toggleTheme", menuLabelKey: "menu.toggleTheme", group: "view", owner: "renderer", default: "⇧⌘L", requires: "doc", menu: true },
   { id: "view.present", labelKey: "menu.present", menuLabelKey: "menu.present", group: "view", owner: "renderer", default: "⌥⌘Enter", requires: "doc", menu: true },
 
   // 工具

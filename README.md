@@ -14,10 +14,10 @@ The app is fully local: no account, no cloud, no model calls. A design is simply
 
 ### [⬇ Download the latest version](https://github.com/wfdx165/sqraft/releases/latest)
 
-- **macOS 11.7+ (0.1.2+) · Apple Silicon** · about 120 MB · `Sqraft-<version>-arm64.dmg`
-- **macOS 11.7+ (0.1.2+) · Intel** · about 120 MB · `Sqraft-<version>-x64.dmg`
-- **Windows · x64** · about 100 MB · unsigned
-- Under **Assets** on the Releases page pick the `.dmg` for your Mac (`arm64` or `x64`) or `Sqraft-Setup-<version>.exe`; the matching `.zip` is what the macOS updater downloads
+- **macOS 11.7+ (0.1.2+) · Apple Silicon** · about 120 MB · `Sqraft-<version>-macos-arm64.dmg`
+- **macOS 11.7+ (0.1.2+) · Intel** · about 120 MB · `Sqraft-<version>-macos-x64.dmg`
+- **Windows · x64** · about 100 MB · unsigned · `Sqraft-<version>-windows-x64-setup.exe`
+- Under **Assets** on the Releases page pick the `.dmg` for your Mac (`arm64` or `x64`) or the Windows installer; the matching `macos` `.zip` is what the macOS updater downloads
 - Windows 10 22H2 or Windows 11, x64. Linux is not supported
 - Older versions and release notes: [Releases](https://github.com/wfdx165/sqraft/releases)
 
@@ -33,7 +33,7 @@ If you would rather not auto-update, **Help → Check for Updates…** checks ma
 
 ### Windows
 
-1. Run `Sqraft-Setup-<version>.exe`. SmartScreen warns because the installer is unsigned: click **More info → Run anyway**
+1. Run `Sqraft-<version>-windows-x64-setup.exe`. SmartScreen warns because the installer is unsigned: click **More info → Run anyway**
 2. The wizard lets you choose the install folder; by default it installs for the current user (no administrator rights). Start-menu and desktop shortcuts are created — just delete the desktop one if you don't want it
 3. Double-click any `.sqraft` file to open it in Sqraft
 4. Updates are manual: when a new version is out, the app shows a **Download** chip that opens the Releases page; uninstalling keeps your data in `%APPDATA%\Sqraft`

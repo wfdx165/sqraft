@@ -82,13 +82,22 @@ export function compareVersions(a: string, b: string): number {
   return left.pre > right.pre ? 1 : -1;
 }
 
+/** 更新清单的地址：客户端与"测试连接"共用同一处，避免两处拼出不同 URL。 */
+export function latestManifestUrl(repo: string): string {
+  return `https://github.com/${repo}/releases/latest/download/latest.json`;
+}
+
 /** 下载地址白名单：只允许 https + GitHub 自家域名（含资产 CDN）。 */
-export function isTrustedUpdateUrl(raw: string): boolean {
+export function isTrustedUpdateUrl(raw: string | URL): boolean {
   let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return false;
+  if (raw instanceof URL) {
+    url = raw;
+  } else {
+    try {
+      url = new URL(raw);
+    } catch {
+      return false;
+    }
   }
   if (url.protocol !== "https:") return false;
   const host = url.hostname.toLowerCase();

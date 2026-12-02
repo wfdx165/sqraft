@@ -302,6 +302,77 @@ export interface UpdateState {
   supported: boolean;
   /** 自动下载开关（设置 → 高级）；关闭后只提示新版本 */
   autoDownload: boolean;
+  /** 手动检查失败且当前走的是自配代理时，界面给一条"检查网络设置"的提示 */
+  proxyHint: boolean;
+}
+
+/** 网络代理的三种模式：跟随系统 / 直连 / 手动（ADR-0050） */
+export type ProxyMode = "system" | "direct" | "manual";
+
+/** 实际生效的来源：设置里的手动代理、环境变量，或系统设置 */
+export type ProxySource = "system" | "direct" | "manual" | "env";
+
+/** 出网失败的大类：只用于提示与日志分类，不参与重试决策 */
+export type NetworkErrorKind = "proxy" | "auth" | "dns" | "timeout" | "tls" | "other";
+
+export interface NetworkPreferencesView {
+  mode: ProxyMode;
+  /** 手动模式的代理地址；其它模式为 null */
+  url: string | null;
+  /** 用户在默认绕过规则之外追加的条目 */
+  bypass: string[];
+  username: string | null;
+  hasPassword: boolean;
+  /** 密码存着但解不开（换了机器 / 系统钥匙串不可用）：需要重填 */
+  passwordUnreadable: boolean;
+}
+
+export interface SystemProxyInfo {
+  /** `set` = 有明确代理；`pac` = 脚本；`auto` = 自动检测；`unknown` = 读不到 */
+  status: "set" | "none" | "pac" | "auto" | "unknown";
+  url: string | null;
+  pacUrl: string | null;
+}
+
+export interface NetworkEffective {
+  source: ProxySource;
+  /** 手动 / 环境变量生效时的地址，仅用于展示 */
+  display: string | null;
+  /** 命中的环境变量名（如 `HTTPS_PROXY`）；没有则为 null */
+  envVariable: string | null;
+  /** 实际下发给 Chromium 的绕过条目（不含默认项） */
+  bypass: string[];
+}
+
+export interface NetworkState {
+  prefs: NetworkPreferencesView;
+  effective: NetworkEffective;
+  system: SystemProxyInfo;
+}
+
+/** 保存网络设置：`password` 传 null 表示清空，缺省表示不改 */
+export interface NetworkSaveInput {
+  mode: ProxyMode;
+  url?: string | null;
+  bypass?: string[];
+  username?: string | null;
+  password?: string | null;
+}
+
+export interface NetworkSaveResult {
+  ok: boolean;
+  /** 校验失败的原因（已按界面语言翻译）；成功时为 null */
+  error: string | null;
+  state: NetworkState | null;
+}
+
+export interface NetworkTestResult {
+  ok: boolean;
+  status: number | null;
+  ms: number;
+  /** 失败原文（含 cause 链），成功时为 null */
+  error: string | null;
+  kind: NetworkErrorKind | null;
 }
 
 export interface SqraftApi {
@@ -375,6 +446,13 @@ export interface SqraftApi {
     setAutoDownload(enabled: boolean): Promise<UpdateState>;
     /** 主进程推送的状态变化 */
     onState(handler: (state: UpdateState) => void): () => void;
+  };
+  network: {
+    /** 当前设置、生效来源与（只读）系统代理；打开设置页时取一次 */
+    state(): Promise<NetworkState>;
+    set(input: NetworkSaveInput): Promise<NetworkSaveResult>;
+    /** 用当前配置请求一次更新清单，验证代理是否真的通 */
+    test(): Promise<NetworkTestResult>;
   };
   menu: {
     /** 菜单点击 → 与快捷键相同的动作 id */
@@ -494,6 +572,9 @@ export const CHANNELS = {
   updateDownload: "update:download",
   updateSetAutoDownload: "update:set-auto-download",
   updateChanged: "update:changed",
+  networkState: "network:state",
+  networkSet: "network:set",
+  networkTest: "network:test",
   menuCommand: "menu:command",
   menuSetBindings: "menu:set-bindings",
   menuSetState: "menu:set-state",

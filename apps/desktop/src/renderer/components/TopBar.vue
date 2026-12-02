@@ -37,6 +37,15 @@ const tabsEl = ref<HTMLElement | null>(null);
 const dragId = ref<string | null>(null);
 
 const tabs = computed(() => docTabs());
+/**
+ * 画布生效主题（ADR-0042）：`ui.theme` 会落到未被追踪的 `docStore.doc.defaultTheme`，
+ * 所以这里显式读 `ui.version` 建依赖——否则在设计系统里改了默认主题，图标与 tooltip 不跟着变。
+ */
+const darkTheme = computed(() => {
+  void ui.version;
+  return ui.theme === "dark";
+});
+const themeTip = computed(() => (darkTheme.value ? "toolbar.themeToLight" : "toolbar.themeToDark"));
 const savedState = computed(() => (fileState.dirty ? t("tab.unsaved") : t("tab.saved")));
 const savedTip = computed(() => {
   const where = fileState.path ?? t("toolbar.notSaved");
@@ -277,6 +286,18 @@ onBeforeUnmount(() => {
         @click="togglePanels"
       >
         <Icon name="panels" />
+      </button>
+      <button
+        class="icon theme-toggle"
+        :class="{ on: ui.previewTheme !== null }"
+        :disabled="!ui.docOpen"
+        v-tip="{
+          label: t(themeTip),
+          shortcut: keyLabel('view.toggleTheme'),
+        }"
+        @click="runAction('view.toggleTheme')"
+      >
+        <Icon :name="darkTheme ? 'sun' : 'moon'" />
       </button>
       <button class="icon" :disabled="!ui.docOpen" v-tip="{ label: t('toolbar.present'), shortcut: keyLabel('view.present') }" @click="present">
         <Icon name="play" />

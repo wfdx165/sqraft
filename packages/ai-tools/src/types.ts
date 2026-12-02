@@ -1,7 +1,7 @@
 /**
  * 执行器的公共类型：宿主能力、工具上下文、分派签名。
  */
-import type { DocNode, DocStore, MeasureText, NodeId, NodeStyle } from "@sqraft/core";
+import type { DocNode, DocStore, MeasureText, NodeId, NodeStyle, ThemeMode } from "@sqraft/core";
 
 export type ToolExecutor = (name: string, args: Record<string, unknown>) => Promise<string>;
 
@@ -33,6 +33,8 @@ export interface AppState {
     externalChange: boolean;
     page: { id: NodeId; name: string } | null;
     selection: { id: NodeId; name: string; type: string }[];
+    /** 主题（ADR-0042）：文档默认与当前标签的预览；预览为 null 表示没在预览 */
+    theme: { default: ThemeMode; preview: ThemeMode | null };
   };
   tabs: AppStateTab[];
   limit: number;
@@ -63,6 +65,8 @@ export interface DocumentHost {
     pageId: NodeId;
     nodeIds?: NodeId[];
     scale: number;
+    /** 覆盖画布当前生效主题；省略即跟随画布（含预览） */
+    theme?: ThemeMode;
   }): Promise<{ image?: string; svg?: string; rasterized?: string[] }>;
   /** 导入字体（字节内联，不收路径），返回字族/字重/风格 */
   importFont?(fileName: string, dataBase64: string): Promise<{ family: string; weight: number; style: string } | null>;
@@ -115,7 +119,8 @@ export type SvgImportResult =
 /** 执行器向外提供的宿主能力（由渲染层注入；工具层不碰文件系统与 DOM）。 */
 export interface ToolContext {
   store: DocStore;
-  getScreenshot: (region?: ScreenshotRegion) => Promise<string>;
+  /** `theme` 覆盖画布当前生效主题；省略即跟随画布（含预览） */
+  getScreenshot: (region?: ScreenshotRegion, theme?: ThemeMode) => Promise<string>;
   getActivePageId?: () => NodeId | null;
   /** 宿主注入的文本测量：建/改文本节点时用 */
   measureText?: (node: DocNode, style: NodeStyle, text: string) => { width: number; height: number };

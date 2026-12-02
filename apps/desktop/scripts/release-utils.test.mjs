@@ -17,14 +17,19 @@ import {
 } from "./release-utils.mjs";
 
 describe("发布产物匹配", () => {
-  it("按架构匹配 zip，并忽略 blockmap", () => {
-    const names = ["Sqraft-0.1.2-arm64.zip", "Sqraft-0.1.2-x64.zip", "Sqraft-0.1.2-arm64.zip.blockmap"];
-    expect(pickMacZip(names, "0.1.2", "arm64")).toBe("Sqraft-0.1.2-arm64.zip");
-    expect(pickMacZip(names, "0.1.2", "x64")).toBe("Sqraft-0.1.2-x64.zip");
-    expect(pickMacZip(["Sqraft-0.1.2-arm64.zip.blockmap"], "0.1.2", "arm64")).toBeNull();
+  it("按架构匹配带平台段的 zip，并忽略 blockmap", () => {
+    const names = [
+      "Sqraft-0.1.3-macos-arm64.zip",
+      "Sqraft-0.1.3-macos-x64.zip",
+      "Sqraft-0.1.3-macos-arm64.zip.blockmap",
+    ];
+    expect(pickMacZip(names, "0.1.3", "arm64")).toBe("Sqraft-0.1.3-macos-arm64.zip");
+    expect(pickMacZip(names, "0.1.3", "x64")).toBe("Sqraft-0.1.3-macos-x64.zip");
+    expect(pickMacZip(["Sqraft-0.1.3-macos-arm64.zip.blockmap"], "0.1.3", "arm64")).toBeNull();
   });
 
-  it("兼容 0.1.1 的 -arm64-mac.zip，但不把它当成 x64", () => {
+  it("兼容 0.1.2 的无平台段命名与 0.1.1 的 -arm64-mac.zip", () => {
+    expect(pickMacZip(["Sqraft-0.1.2-arm64.zip"], "0.1.2", "arm64")).toBe("Sqraft-0.1.2-arm64.zip");
     expect(pickMacZip(["Sqraft-0.1.1-arm64-mac.zip"], "0.1.1", "arm64")).toBe(
       "Sqraft-0.1.1-arm64-mac.zip",
     );
@@ -32,18 +37,24 @@ describe("发布产物匹配", () => {
   });
 
   it("只匹配当前版本，并按架构找 dmg", () => {
-    expect(pickMacZip(["Sqraft-0.1.1-arm64-mac.zip"], "0.1.2", "arm64")).toBeNull();
+    expect(pickMacZip(["Sqraft-0.1.2-arm64.zip"], "0.1.3", "arm64")).toBeNull();
     expect(
-      pickMacDmg(["Sqraft-0.1.2-arm64.dmg", "Sqraft-0.1.2-x64.dmg"], "0.1.2", "x64"),
-    ).toBe("Sqraft-0.1.2-x64.dmg");
-    expect(pickMacDmg(["Sqraft-0.1.2-arm64.dmg"], "0.1.2", "x64")).toBeNull();
+      pickMacDmg(["Sqraft-0.1.3-macos-arm64.dmg", "Sqraft-0.1.3-macos-x64.dmg"], "0.1.3", "x64"),
+    ).toBe("Sqraft-0.1.3-macos-x64.dmg");
+    expect(pickMacDmg(["Sqraft-0.1.3-macos-arm64.dmg"], "0.1.3", "x64")).toBeNull();
+    expect(pickMacDmg(["Sqraft-0.1.2-x64.dmg"], "0.1.2", "x64")).toBe("Sqraft-0.1.2-x64.dmg");
   });
 
-  it("Windows 只认当前版本的 Setup exe", () => {
-    const names = ["Sqraft-Setup-0.0.2.exe", "Sqraft-Setup-0.0.2.exe.blockmap", "Sqraft-Setup-0.0.2.exe.sha256"];
-    expect(pickWinSetup(names, "0.0.2")).toBe("Sqraft-Setup-0.0.2.exe");
-    expect(pickWinSetup(["Sqraft-Setup-0.0.1.exe"], "0.0.2")).toBeNull();
-    expect(pickWinSetup(["Sqraft Setup 0.0.2.exe"], "0.0.2")).toBeNull();
+  it("Windows 认新命名，并兼容旧 Setup 名", () => {
+    const names = [
+      "Sqraft-0.1.3-windows-x64-setup.exe",
+      "Sqraft-0.1.3-windows-x64-setup.exe.blockmap",
+      "Sqraft-0.1.3-windows-x64-setup.exe.sha256",
+    ];
+    expect(pickWinSetup(names, "0.1.3")).toBe("Sqraft-0.1.3-windows-x64-setup.exe");
+    expect(pickWinSetup(["Sqraft-Setup-0.1.2.exe"], "0.1.2")).toBe("Sqraft-Setup-0.1.2.exe");
+    expect(pickWinSetup(["Sqraft-Setup-0.1.2.exe"], "0.1.3")).toBeNull();
+    expect(pickWinSetup(["Sqraft 0.1.3 windows x64 setup.exe"], "0.1.3")).toBeNull();
   });
 });
 

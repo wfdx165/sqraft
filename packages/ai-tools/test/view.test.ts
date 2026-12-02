@@ -19,6 +19,7 @@ describe("AI 工具：文档级操作与截图区域", () => {
           externalChange: false,
           page: { id: "p1", name: "首页" },
           selection: [{ id: "n1", name: "卡片", type: "frame" }],
+          theme: { default: "light", preview: null },
         },
         tabs: [
           { tabId: "home", name: "Home", path: null, dirty: false, home: true },

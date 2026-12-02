@@ -18,7 +18,7 @@ import ContextMenu from "./components/ContextMenu.vue";
 import Toast from "./components/Toast.vue";
 import TokenPicker from "./components/TokenPicker.vue";
 import ShortcutsOverlay from "./components/ShortcutsOverlay.vue";
-import { exportMatrixUi, hooks, ui } from "./store";
+import { docStore, exportMatrixUi, hooks, ui } from "./store";
 import { bindingRev, installShortcuts, keyOf, registerShortcuts, runAction, type ActionId } from "./shortcuts";
 import { openSettings, settingsUi } from "./settings";
 import { closeDocument, installFileSession, newDocument, openDocument, saveDocument, saveDocumentAs, syncTitle } from "./file-session";
@@ -63,6 +63,7 @@ const MENU_ACTIONS: ActionId[] = [
   "view.toggleSnap",
   "view.toggleGuides",
   "view.panels",
+  "view.toggleTheme",
   "view.present",
 ];
 
@@ -192,6 +193,12 @@ onMounted(() => {
     "view.panels": () => {
       // Home 上没有面板：按钮已禁用，键位也走同一道闸门
       if (ui.docOpen) togglePanels();
+    },
+    "view.toggleTheme": () => {
+      if (!ui.docOpen) return;
+      // 预览只在"与文档默认不同"时存在；切回默认就清掉，回到跟随文档
+      const next = ui.theme === "dark" ? "light" : "dark";
+      ui.previewTheme = next === (docStore.doc.defaultTheme ?? "light") ? null : next;
     },
     "palette.open": () => togglePalette(),
     "file.exampleLogin": () => void openExample("login"),

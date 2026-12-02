@@ -4,7 +4,7 @@
  * 渲染层无文档缓存（architecture.md §5）。
  */
 
-import type { DocNode, DocState, Effect, NodeId, Rect, VectorPath } from "@sqraft/core";
+import type { DocNode, DocState, Effect, NodeId, Rect, ThemeMode, VectorPath } from "@sqraft/core";
 import {
   cornerRadiusOf,
   imageCropOf,
@@ -15,6 +15,7 @@ import {
   resolveNumericStyle,
   polygonPoints,
   subtreeWorldBounds,
+  themeOf,
 } from "@sqraft/core";
 import type { RenderBackend, RenderContext, RenderEffect, ResolvedImage, Viewport } from "./backend";
 import { intersects } from "./cull";
@@ -25,12 +26,13 @@ function drawSelf(
   backend: RenderBackend,
   ctx: RenderContext,
   node: DocNode,
+  theme: ThemeMode,
   vectorOverride?: VectorPath,
   options?: { mask?: boolean },
 ): void {
-  const fill = resolvePaintSpec(ctx.doc, node.style.fill);
+  const fill = resolvePaintSpec(ctx.doc, node.style.fill, theme);
   // 蒙版只取形状的填充：描边会让"裁出来的边"多出一圈，和 Figma 不一致
-  const stroke = options?.mask ? undefined : resolvePaintSpec(ctx.doc, node.style.stroke);
+  const stroke = options?.mask ? undefined : resolvePaintSpec(ctx.doc, node.style.stroke, theme);
   const black = { type: "solid" as const, color: "#000" };
   switch (node.type) {
     // 画板、矩形、组件、实例、插槽共用同一套样式规则：有填充才画底色
@@ -114,13 +116,17 @@ function geometryOf(node: DocNode, options: DrawOptions): { x: number; y: number
 }
 
 /** 把可见效果解析成可绘制形式（颜色由渲染器解析，后端不认识 Token）。 */
-function resolveEffects(ctx: RenderContext, effects: readonly Effect[] | undefined): RenderEffect[] {
+function resolveEffects(
+  ctx: RenderContext,
+  effects: readonly Effect[] | undefined,
+  theme: ThemeMode,
+): RenderEffect[] {
   if (!effects || effects.length === 0) return [];
   const out: RenderEffect[] = [];
   for (const effect of effects) {
     if (!effect.visible) continue;
     if (effect.type === "drop-shadow" || effect.type === "inner-shadow") {
-      const color = resolvePaint(ctx.doc, effect.color);
+      const color = resolvePaint(ctx.doc, effect.color, theme);
       if (!color) continue;
       out.push({ ...effect, color });
     } else if (effect.type === "layer-blur" || effect.type === "backdrop-blur") {
@@ -164,11 +170,12 @@ function drawChildren(
   ctx: RenderContext,
   children: readonly NodeId[],
   options: DrawOptions,
+  theme: ThemeMode,
 ): void {
   for (const entry of maskPlan(children, (id) => ctx.doc.nodes[id]?.isMask === true)) {
     if (entry.kind === "plain") {
       const node = ctx.doc.nodes[entry.id];
-      if (node) drawNode(backend, ctx, node, options);
+      if (node) drawNode(backend, ctx, node, options, theme);
       continue;
     }
     const mask = ctx.doc.nodes[entry.maskId];
@@ -185,11 +192,11 @@ function drawChildren(
       backend.popMaskLayer(() => {}, mask.opacity ?? 1);
       continue;
     }
-    drawNode(backend, ctx, target, options);
+    drawNode(backend, ctx, target, options, theme);
     const maskStyle = resolveNumericStyle(ctx.doc, mask.style);
     const styledMask = maskStyle === mask.style ? mask : { ...mask, style: maskStyle };
     backend.popMaskLayer(
-      () => drawSelf(backend, ctx, styledMask, undefined, { mask: true }),
+      () => drawSelf(backend, ctx, styledMask, theme, undefined, { mask: true }),
       mask.opacity ?? 1,
     );
   }
@@ -200,8 +207,11 @@ function drawNode(
   ctx: RenderContext,
   node: DocNode,
   options: DrawOptions,
+  parentTheme: ThemeMode,
 ): void {
   if (!node.visible) return;
+  // 主题随遍历下传：只有带 themeMode 的页面 / 画板会换上下文，绝不逐节点向上找祖先
+  const theme = node.themeMode ?? parentTheme;
   // 栅格化兜底：整棵子树已经画好，直接把位图贴回去（SVG 导出用）
   const raster = options.rasterFallback?.get(node.id);
   if (raster) {
@@ -219,7 +229,7 @@ function drawNode(
   const changed = geo.x !== styled.x || geo.y !== styled.y || geo.width !== styled.width || geo.height !== styled.height;
   const target = changed ? { ...styled, ...geo } : styled;
   // 效果层包住自绘与整棵子树：先合成，再施加效果（ADR-0018）
-  const effects = resolveEffects(ctx, styled.style.effects);
+  const effects = resolveEffects(ctx, styled.style.effects, theme);
   // 不透明度在外、效果在内：先按组合成，再施加效果，最后整体乘 alpha。
   // 只有一次绘制操作的叶子节点直接乘 alpha（结果相同，省一张离屏）
   const directAlpha = opacity < 1 && effects.length === 0 && singlePaint(ctx, styled);
@@ -238,7 +248,7 @@ function drawNode(
   if (!cached && styled.id !== options.hideTextId && styled.id !== options.hidePathId) {
     const vectorOverride =
       options.vectorPreview && options.vectorPreview.id === styled.id ? options.vectorPreview.vector : undefined;
-    drawSelf(backend, ctx, target, vectorOverride);
+    drawSelf(backend, ctx, target, theme, vectorOverride);
   }
   if (!cached && styled.children.length > 0) {
     backend.pushTransform(geo.x, geo.y, styled.rotation, geo.width, geo.height);
@@ -246,7 +256,7 @@ function drawNode(
       styled.clip &&
       (styled.type === "frame" || styled.type === "component" || styled.type === "componentSet" || styled.type === "instance");
     if (clipped) backend.pushClip(0, 0, geo.width, geo.height, cornerRadiusOf(styled.style));
-    drawChildren(backend, ctx, styled.children, options);
+    drawChildren(backend, ctx, styled.children, options, theme);
     if (clipped) backend.popClip();
     backend.popTransform();
   }
@@ -279,6 +289,11 @@ function singlePaint(ctx: RenderContext, node: DocNode): boolean {
 }
 
 export interface DrawOptions {
+  /**
+   * 本次绘制的根主题（ADR-0042）：缺省取文档 `defaultTheme`，再缺省 `light`。
+   * 页面 / 画板上的 `themeMode` 会在遍历中覆盖它；导出与截图按调用方给的值走。
+   */
+  theme?: ThemeMode;
   /** 跳过该节点的自绘（用于文本行内编辑时隐藏原文字）。 */
   hideTextId?: NodeId;
   /** 跳过该路径的自绘（锚点编辑时由 UI 叠加层绘制预览）。 */
@@ -369,9 +384,10 @@ export function rootDrawPlan(
 
 /** 绘制所有页面与内容（不含帧生命周期，便于宿主插入背景网格）。 */
 export function drawDocument(backend: RenderBackend, doc: DocState, options: DrawOptions = {}): void {
+  const rootTheme: ThemeMode = options.theme ?? doc.defaultTheme ?? "light";
   const ctx: RenderContext = {
     doc,
-    resolveColor: (p) => resolvePaint(doc, p),
+    resolveColor: (p) => resolvePaint(doc, p, rootTheme),
     resolveImage: options.resolveImage ?? (() => null),
     pixelRatio: options.pixelRatio,
     imagePending: options.imagePending,
@@ -396,7 +412,9 @@ export function drawDocument(backend: RenderBackend, doc: DocState, options: Dra
       for (const ancestor of chain.reverse()) {
         backend.pushTransform(ancestor.x, ancestor.y, ancestor.rotation, ancestor.width, ancestor.height);
       }
-      drawNode(backend, ctx, node, options);
+      // 导出 / 复制一棵子树时，用这个节点自身的生效主题；`rootTheme` 兜底保证
+      // `options.theme`（导出 / 截图的显式主题）不会被吞掉。一次性查询，不是热路径
+      drawNode(backend, ctx, node, options, themeOf(doc, id, rootTheme));
       for (const _ancestor of chain) backend.popTransform();
     }
     return;
@@ -437,7 +455,7 @@ export function drawDocument(backend: RenderBackend, doc: DocState, options: Dra
     }
     // 淡化层（不走整页缓存时）：有剔除时取「该页包围盒 ∩ 视口」；没有时退化为视口（整页子树遍历太贵）
     if (dimmed && mode === "uncached") backend.pushOpacity(0.35, bounds);
-    drawPage(backend, ctx, page, options);
+    drawPage(backend, ctx, page, options, rootTheme);
     if (mode === "drawing") backend.popRootCache?.();
     else if (dimmed) backend.popOpacity();
   }
@@ -452,21 +470,28 @@ export function drawDocument(backend: RenderBackend, doc: DocState, options: Dra
       backend.popRootCache?.();
       continue;
     }
-    drawNode(backend, ctx, node, options);
+    drawNode(backend, ctx, node, options, rootTheme);
     if (mode === "drawing") backend.popRootCache?.();
   }
 }
 
 /** 一个页面：底色 + 投影、背景图、子树。 */
-function drawPage(backend: RenderBackend, ctx: RenderContext, page: DocNode, options: DrawOptions): void {
+function drawPage(
+  backend: RenderBackend,
+  ctx: RenderContext,
+  page: DocNode,
+  options: DrawOptions,
+  rootTheme: ThemeMode,
+): void {
   const doc = ctx.doc;
+  const theme = page.themeMode ?? rootTheme;
   const geo = geometryOf(page, options);
   // 页面 = 画布上的画板（带柔和投影）：背景取页面的填充，缺省白
   backend.drawRect(
     geo.x !== page.x || geo.y !== page.y || geo.width !== page.width || geo.height !== page.height
       ? { ...page, ...geo }
       : page,
-    resolvePaintSpec(doc, page.style.fill) ?? { type: "solid", color: "#ffffff" },
+    resolvePaintSpec(doc, page.style.fill, theme) ?? { type: "solid", color: "#ffffff" },
     { type: "solid", color: "rgba(15,23,42,0.10)" },
     1,
     { topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
@@ -486,7 +511,7 @@ function drawPage(backend: RenderBackend, ctx: RenderContext, page: DocNode, opt
     }
   }
   backend.pushTransform(geo.x, geo.y);
-  drawChildren(backend, ctx, page.children, options);
+  drawChildren(backend, ctx, page.children, options, theme);
   backend.popTransform();
 }
 

@@ -4,7 +4,7 @@
  */
 import { reactive, watch } from "vue";
 import { MUTATING_TOOLS, makeExecutor, requiresTabId, toMCPManifest, type ToolExecutor } from "@sqraft/ai-tools";
-import type { NodeId } from "@sqraft/core";
+import type { NodeId, ThemeMode } from "@sqraft/core";
 import type { McpClientInfo, McpStatus } from "../shared/ipc";
 import {
   beginAgentActivity,
@@ -301,6 +301,10 @@ export function installMcpHost(): void {
           const node = session.store.doc.nodes[id];
           return node ? [{ id, name: node.name, type: node.type }] : [];
         }),
+        theme: {
+          default: session.store.doc.defaultTheme ?? "light",
+          preview: session.view.previewTheme,
+        },
       },
       // Home 只给摘要：agent 看到"还有哪些文件开着"就够了
       tabs: sessionState.tabs.map((tab) => ({
@@ -317,11 +321,18 @@ export function installMcpHost(): void {
   }
 
   /** 导出请求的图片解析入口：与画布导出同一套，只是文档换成钉住的那份。 */
-  function exportRequest(request: { pageId?: NodeId; nodeIds?: NodeId[]; scale: number }): ExportRequest {
+  function exportRequest(session: TabSession, request: {
+    pageId?: NodeId;
+    nodeIds?: NodeId[];
+    scale: number;
+    theme?: ThemeMode;
+  }): ExportRequest {
     return {
       pageId: request.pageId,
       nodeIds: request.nodeIds,
       scale: request.scale,
+      // 跟画布：预览优先，其次文档默认；工具显式给的 theme 覆盖两者
+      theme: request.theme ?? session.view.previewTheme ?? session.store.doc.defaultTheme ?? "light",
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
       ensureImage: ensureAssetDecoded,
@@ -356,11 +367,11 @@ export function installMcpHost(): void {
         if (request.format === "svg") {
           const result = await renderSvgAsync(
             session.store.doc,
-            exportRequest({ pageId: request.pageId, nodeIds: request.nodeIds, scale: 1 }),
+            exportRequest(session, { pageId: request.pageId, nodeIds: request.nodeIds, scale: 1, theme: request.theme }),
           );
           return { svg: result.svg, rasterized: result.rasterized };
         }
-        const image = await renderPngAsync(session.store.doc, exportRequest(request));
+        const image = await renderPngAsync(session.store.doc, exportRequest(session, request));
         return { image, rasterized: [] };
       },
       importFont: async (fileName, dataBase64) => {
@@ -428,10 +439,11 @@ export function installMcpHost(): void {
   function executorFor(session: TabSession): ToolExecutor {
     return makeExecutor(
       session.store,
-      (region) => {
+      (region, theme) => {
         // 截图依赖当前画布；调用期间切走了就明确失败，不截另一份稿
         if (sessionState.activeId !== session.id) throw new Error(AGENT_TEXT.sessionChanged);
-        return hooks.getScreenshot(region);
+        // 省略 theme 时跟这个标签的画布（含预览）
+        return hooks.getScreenshot(region, theme ?? session.view.previewTheme ?? undefined);
       },
       () => session.view.activePageId,
       (node, style, text) => textSizeOf(node, style, text, session.store.doc),

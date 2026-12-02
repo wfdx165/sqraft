@@ -51,4 +51,30 @@ describe("MCP 页面分组工具与按组读写", () => {
     expect(docAfterDelete.pageGroups).toBeUndefined();
     expect((docAfterDelete.pages as unknown[]).length).toBe(2);
   });
+
+  it("锁定分组：移入 / 移出 / 解散都给分组级报错，文档零改动", async () => {
+    const { run, pageId } = setup();
+    const created = await call(run, "create_page_group", { name: "归档", pageIds: [pageId] });
+    const groupId = String(created.groupId);
+    const other = await call(run, "create_page", { name: "新页" });
+    const otherId = String(other.pageId);
+    await call(run, "update_page_group", { groupId, locked: true });
+
+    // 移入被拒（与界面「移入分组」菜单对锁定分组 disabled 一致）
+    await expect(run("assign_pages_to_group", { pageIds: [otherId], groupId })).rejects.toThrow(
+      /分组「归档」已锁定/,
+    );
+    // 移出被拒，且不是"节点已锁定"
+    await expect(run("assign_pages_to_group", { pageIds: [pageId], groupId: null })).rejects.toThrow(
+      /分组「归档」已锁定/,
+    );
+    // 解散被拒
+    await expect(run("delete_page_group", { groupId, mode: "ungroup" })).rejects.toThrow(/分组「归档」已锁定/);
+
+    const doc = await call(run, "read_document", { scope: "document" });
+    expect(doc.pages as Array<{ pageId: string; groupId?: string }>).toEqual([
+      expect.objectContaining({ pageId, groupId }),
+      expect.objectContaining({ pageId: otherId }),
+    ]);
+  });
 });

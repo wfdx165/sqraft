@@ -12,6 +12,7 @@ import {
   updateUi,
 } from "../update";
 import { t } from "../i18n";
+import { openSettings } from "../settings";
 
 const emit = defineEmits<{ close: [] }>();
 const info = ref<AppInfo | null>(null);
@@ -38,6 +39,12 @@ function onKey(event: KeyboardEvent): void {
 /** 许可文本随包分发在 Resources/licenses/，这里只负责把目录打开给用户。 */
 function openLicenses(): void {
   void window.sqraft.app.showLicenses();
+}
+
+/** 更新失败且像是代理问题时，直接送到「设置 → 网络」。 */
+function openNetworkSettings(): void {
+  emit("close");
+  openSettings("network");
 }
 </script>
 
@@ -77,6 +84,10 @@ function openLicenses(): void {
           </button>
         </div>
         <p class="foot">{{ updateStatusText() }}</p>
+        <p v-if="updateUi.phase === 'error' && updateUi.proxyHint" class="foot proxy">
+          <span>{{ t("update.proxyHint") }}</span>
+          <button class="copy" @click="openNetworkSettings">{{ t("update.openNetwork") }}</button>
+        </p>
         <p v-if="(updateReady || updateAvailable || updateIncompatible) && updateUi.notes" class="notes">
           {{ updateUi.notes }}
         </p>
@@ -225,5 +236,13 @@ h2 {
   font-size: 11px;
   line-height: 1.6;
   color: var(--text-faint);
+}
+
+.foot.proxy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
 }
 </style>

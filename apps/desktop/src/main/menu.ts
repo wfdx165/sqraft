@@ -320,6 +320,7 @@ export function buildTemplate(
       actionItem("view.toggleGuides", mac),
       { type: "separator" },
       actionItem("view.panels", mac),
+      actionItem("view.toggleTheme", mac),
       { type: "separator" },
       actionItem("view.present", mac),
       { type: "separator" },

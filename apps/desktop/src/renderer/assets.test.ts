@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assetIdFor, decodedSizeOf, ensureAssetDecoded, imageFor, loadAssets, resetAssets, sniffMime } from "./assets";
+import { createDocWithPage } from "@sqraft/core";
+import {
+  assetEntryName,
+  assetIdFor,
+  assetsForSave,
+  decodedSizeOf,
+  ensureAssetDecoded,
+  imageFor,
+  loadAssets,
+  resetAssets,
+  sniffMime,
+} from "./assets";
 import { hooks } from "./store";
 
 function bytes(...values: number[]): Uint8Array {
@@ -42,6 +53,27 @@ describe("资源 id", () => {
     expect(a).toBe(b);
     expect(a).not.toBe(c);
     expect(a).toHaveLength(16);
+  });
+});
+
+describe("保存资源收集", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  beforeEach(() => {
+    resetAssets();
+  });
+
+  afterEach(() => {
+    resetAssets();
+  });
+
+  it("页面背景图引用的资源也会写进 .sqraft", () => {
+    const doc = createDocWithPage();
+    const page = doc.nodes[doc.rootIds[0]];
+    page.backgroundImage = { assetId: "bgonly", fit: "cover" };
+    loadAssets({ "assets/bgonly.png": PNG });
+
+    expect(assetsForSave(doc).map(assetEntryName)).toEqual(["assets/bgonly.png"]);
   });
 });
 

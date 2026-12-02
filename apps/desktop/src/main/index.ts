@@ -6,6 +6,7 @@ import { attachCloseGuard, registerCloseChannels } from "./close-guard";
 import { registerFileChannels } from "./ipc";
 import { registerDocProtocol, registerDocSchemePrivileges } from "./doc-stream";
 import { registerImageCacheChannels } from "./image-cache";
+import { initProxy, registerNetworkChannels } from "./net/proxy";
 import { registerMcpChannels, shutdownMcp, startMcp } from "./mcp";
 import { logApp } from "./mcp/log";
 import { removeStaleCliLink } from "./mcp/setup";
@@ -221,12 +222,15 @@ app.whenReady().then(async () => {
   registerDocProtocol();
   registerFileChannels();
   registerImageCacheChannels();
+  registerNetworkChannels();
   registerCloseChannels();
   registerMenuChannels();
   registerMcpChannels();
   await initRecentFiles();
   // 偏好里没有 language 时按 auto；解析出实际语言后再建一次菜单
   initMainI18n(currentPreferences().language ?? "auto");
+  // 代理必须在更新器起来之前应用：更新器启动 5 秒后就会出网（ADR-0050）
+  await initProxy();
   rebuildMenu();
   // 更新器依赖偏好（节流时间、已下载版本），必须排在 initRecentFiles 之后
   await initUpdater();

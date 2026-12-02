@@ -1,4 +1,5 @@
 // 工具名 → 处理函数；tools.ts 与这里要一起改。
+import * as audit from "./audit";
 import * as components from "./components";
 import * as document from "./document";
 import * as nodes from "./nodes";
@@ -38,6 +39,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "set_interaction",
   "remove_interaction",
   "import_svg",
+  "replace_props",
 ]);
 
 export const handlers: Record<string, Handler> = {
@@ -49,6 +51,8 @@ export const handlers: Record<string, Handler> = {
   "set_interaction": pages.handleSetInteraction,
   "remove_interaction": pages.handleRemoveInteraction,
   "list_interactions": pages.handleListInteractions,
+  "audit_props": audit.handleAuditProps,
+  "replace_props": audit.handleReplaceProps,
   "get_tokens": tokens.handleGetTokens,
   "define_token": tokens.handleDefineToken,
   "rename_token": tokens.handleRenameToken,

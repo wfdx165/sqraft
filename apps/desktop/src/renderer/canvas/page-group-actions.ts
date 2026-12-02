@@ -108,6 +108,16 @@ export function assignPagesToGroup(pageIds: readonly NodeId[], groupId: PageGrou
     return page?.type === "page" && (page.groupId ?? null) !== groupId;
   });
   if (valid.length === 0) return;
+  // 锁定是整组冻结：移入与移出都要先解锁（命令层也会拒，这里给本地化提示）
+  const lockedHint = (group: { locked?: boolean } | undefined): boolean => {
+    if (!group?.locked) return false;
+    showToast(t("pageGroups.lockedHint"));
+    return true;
+  };
+  if (lockedHint(groupId ? getPageGroup(docStore.doc, groupId) : undefined)) return;
+  for (const id of valid) {
+    if (lockedHint(getPageGroup(docStore.doc, docStore.doc.nodes[id]?.groupId))) return;
+  }
   try {
     dispatch({ type: "pageGroup.assignPages", params: { pageIds: valid, groupId } }, "assign-page-group");
     if (groupId) delete ui.collapsedGroups[groupId];

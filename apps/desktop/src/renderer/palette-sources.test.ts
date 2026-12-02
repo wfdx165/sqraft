@@ -32,8 +32,8 @@ const doc = {
     label: node("label", "text", "Button label", "master"),
   },
   tokens: {
-    "color/action": { type: "color", value: "#3366ff" },
-    "space/4": { type: "number", value: 4 },
+    "color/action": { type: "color", values: { light: "#3366ff"  } },
+    "space/4": { type: "number", values: { light: 4  } },
   },
   version: 1,
   formatVersion: 9,

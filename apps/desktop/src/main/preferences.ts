@@ -8,6 +8,7 @@ import type { ExportSettings } from "../shared/ipc";
 import type { GradientValue } from "@sqraft/core";
 import { isValidPort } from "./mcp/port";
 import { writeFileAtomic } from "./files";
+import { normalizeStoredNetwork, type StoredNetworkPreferences } from "./net/config";
 
 export interface WindowBounds {
   x?: number;
@@ -24,6 +25,8 @@ export interface Preferences {
   mcp?: McpPreferences;
   update?: UpdatePreferences;
   export?: ExportSettings;
+  /** 网络代理（ADR-0050）：密码字段是 safeStorage 密文的 base64，不是明文 */
+  network?: StoredNetworkPreferences;
   /** 用户保存的渐变预设：只存值，不存名字；跨文档可用、不随文件走（ADR-0039）。 */
   gradientPresets?: GradientValue[];
 }
@@ -105,6 +108,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
       mcp?: unknown;
       update?: unknown;
       export?: unknown;
+      network?: unknown;
       gradientPresets?: unknown;
     };
     const recent = record.recentFiles;
@@ -113,6 +117,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
     const mcp = sanitizeMcp(record.mcp);
     const update = sanitizeUpdate(record.update);
     const exportSettings = sanitizeExport(record.export);
+    const network = sanitizeNetwork(record.network);
     const gradientPresets = sanitizeGradientPresets(record.gradientPresets);
     return {
       recentFiles: recentFiles.slice(0, MAX_RECENT),
@@ -121,6 +126,7 @@ export async function loadPreferences(file: string): Promise<Preferences> {
       ...(mcp ? { mcp } : {}),
       ...(update ? { update } : {}),
       ...(exportSettings ? { export: exportSettings } : {}),
+      ...(network ? { network } : {}),
       ...(gradientPresets.length > 0 ? { gradientPresets } : {}),
     };
   } catch {
@@ -135,6 +141,14 @@ function sanitizeMcp(value: unknown): McpPreferences | undefined {
   if (isValidPort(raw.port)) next.port = raw.port;
   if (isValidPort(raw.autoPort)) next.autoPort = raw.autoPort;
   return next.port === undefined && next.autoPort === undefined ? undefined : next;
+}
+
+function sanitizeNetwork(value: unknown): StoredNetworkPreferences | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const next = normalizeStoredNetwork(value);
+  const empty =
+    next.mode === "system" && !next.url && !next.bypass && !next.username && !next.password;
+  return empty ? undefined : next;
 }
 
 function sanitizeUpdate(value: unknown): UpdatePreferences | undefined {

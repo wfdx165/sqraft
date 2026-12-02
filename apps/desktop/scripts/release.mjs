@@ -18,7 +18,7 @@
  *   pnpm dist                                 # 构建（macOS 出 dmg + zip；Windows 出 NSIS）
  *   pnpm release                              # 验收产物 → 创建 draft release
  *   pnpm release --publish                    # 验收后直接发布（跳过 draft）
- *   pnpm release --win <路径>                  # 把 Windows 机器产出的 Setup.exe 收进 release/ 再发版
+ *   pnpm release --win <路径>                  # 把 Windows 机器产出的安装器收进 release/ 再发版
  *   pnpm release --preflight                  # 只跑检查，不构建、不上传
  *   pnpm publish:release                      # 把现有 draft 翻成正式发布
  *
@@ -59,7 +59,7 @@ const HELP = `用法：
   pnpm dist                                 构建（macOS: arm64 / x64 各一套 dmg + zip；Windows: NSIS 安装器）
   pnpm release                              验收 release/ 里的产物并创建 draft release
   pnpm release --publish                    验收后直接发布
-  pnpm release --win <路径>                  把 Windows 产出的 Setup.exe 收进 release/ 再发版
+  pnpm release --win <路径>                  把 Windows 产出的安装器收进 release/ 再发版
   pnpm release --preflight                  只跑检查（不构建、不上传）
   pnpm publish:release                      把现有 draft 翻成正式发布
 
@@ -108,7 +108,9 @@ function takeWinPath(argv) {
 }
 
 const { rest: flags, winPath } = takeWinPath(args);
-if (winPath === "") fail("--win 需要一个安装包路径，例如 --win ~/Downloads/Sqraft-Setup-0.0.5.exe");
+if (winPath === "") {
+  fail("--win 需要一个安装包路径，例如 --win ~/Downloads/Sqraft-0.0.5-windows-x64-setup.exe");
+}
 
 const KNOWN_FLAGS = new Set(["--publish", "--publish-draft", "--preflight", "--help", "-h"]);
 const unknownFlags = flags.filter((arg) => !KNOWN_FLAGS.has(arg));
@@ -130,7 +132,7 @@ if (publish && publishDraft) fail("--publish 与 --publish-draft 不能同时用
 if (process.platform !== "darwin" && !publishDraft) {
   fail(
     "release 只能在 macOS 上执行。Windows 产物请先在 Windows 机器上跑 pnpm dist，" +
-      "把 Sqraft-Setup-<version>.exe 放进 apps/desktop/release/ 再发版",
+      "把 Sqraft-<version>-windows-x64-setup.exe 放进 apps/desktop/release/ 再发版",
   );
 }
 
@@ -275,7 +277,7 @@ function stageWinInstaller() {
   const from = resolve(repoRoot, winPath);
   if (!existsSync(from)) fail(`--win 指定的文件不存在：${from}`);
   mkdirSync(releaseDir, { recursive: true });
-  const to = join(releaseDir, `Sqraft-Setup-${version}.exe`);
+  const to = join(releaseDir, `Sqraft-${version}-windows-x64-setup.exe`);
   copyFileSync(from, to);
   console.log(`release: 已收下 Windows 安装包 → ${to}`);
 }
@@ -342,10 +344,10 @@ function artifactProblems(stamp) {
   const exe = pickWinSetup(files, version);
   const missing = [];
   for (const { arch, dmg, zip } of mac) {
-    if (!dmg) missing.push(`macOS ${arch} dmg（Sqraft-${version}-${arch}.dmg）`);
-    if (!zip) missing.push(`macOS ${arch} zip（Sqraft-${version}-${arch}.zip，自动更新只认它）`);
+    if (!dmg) missing.push(`macOS ${arch} dmg（Sqraft-${version}-macos-${arch}.dmg）`);
+    if (!zip) missing.push(`macOS ${arch} zip（Sqraft-${version}-macos-${arch}.zip，自动更新只认它）`);
   }
-  if (!exe) missing.push(`Windows 安装包（Sqraft-Setup-${version}.exe）`);
+  if (!exe) missing.push(`Windows 安装包（Sqraft-${version}-windows-x64-setup.exe）`);
   if (missing.length > 0) {
     problems.push(
       `release/ 里缺少：${missing.join("、")}\n` +
@@ -489,20 +491,22 @@ if (publishDraft) {
   const names = (info.assets ?? []).map((asset) => asset.name);
   const missing = [];
   if (!names.includes("latest.json")) missing.push("latest.json");
-  if (!pickWinSetup(names, version)) missing.push(`Windows 安装包（Sqraft-Setup-${version}.exe）`);
+  if (!pickWinSetup(names, version)) {
+    missing.push(`Windows 安装包（Sqraft-${version}-windows-x64-setup.exe）`);
+  }
   for (const arch of MAC_ARCHES) {
     if (!pickMacDmg(names, version, arch)) missing.push(`macOS ${arch} dmg`);
     if (!pickMacZip(names, version, arch)) missing.push(`macOS ${arch} zip`);
   }
   if (missing.length > 0) {
     const files = MAC_ARCHES.flatMap((arch) => [
-      `apps/desktop/release/Sqraft-${version}-${arch}.dmg`,
-      `apps/desktop/release/Sqraft-${version}-${arch}.zip`,
+      `apps/desktop/release/Sqraft-${version}-macos-${arch}.dmg`,
+      `apps/desktop/release/Sqraft-${version}-macos-${arch}.zip`,
     ]);
     fail(
       `draft 里缺少 ${missing.join("、")} 资产；补传再做发布（不用重新构建）：\n` +
         `  gh release upload ${tag} ${files.join(" ")} ` +
-        `apps/desktop/release/Sqraft-Setup-${version}.exe ` +
+        `apps/desktop/release/Sqraft-${version}-windows-x64-setup.exe ` +
         `apps/desktop/release/latest.json --repo ${repo} --clobber`,
     );
   }

@@ -1,7 +1,14 @@
 /** 工具参数 → 命令参数的解析与校验（与 schema 分离：schema 只给客户端看，校验在这里真的执行）。 */
 
-import type { CornerRadius, DocNode, DocState, DocStore, Effect, GradientPaint, GradientStop, LayoutSpec, NodeId, NodeStyle, Padding, VectorAnchor, VectorContour } from "@sqraft/core";
-import { CORNER_RADIUS_KEYS, DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, NUMERIC_TOKEN_FIELDS, NUMERIC_TOKEN_OF_LITERAL, PADDING_SIDE_KEYS, colorDistance, createLayoutSpec, createNode, firstPageId, isGradientPaint, makeAnchor, nextPageName, walkSubtree } from "@sqraft/core";
+import type { CornerRadius, DocNode, DocState, DocStore, Effect, GradientPaint, GradientStop, LayoutSpec, NodeId, NodeStyle, Padding, ThemeMode, VectorAnchor, VectorContour } from "@sqraft/core";
+import { CORNER_RADIUS_KEYS, DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, NUMERIC_TOKEN_FIELDS, NUMERIC_TOKEN_OF_LITERAL, PADDING_SIDE_KEYS, colorDistance, createLayoutSpec, createNode, firstPageId, isGradientPaint, makeAnchor, nextPageName, resolveTokenValue, walkSubtree } from "@sqraft/core";
+
+/** `theme` 参数：只接受 light / dark；省略表示跟随画布当前生效主题（ADR-0042）。 */
+export function readTheme(value: unknown): ThemeMode | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (value === "light" || value === "dark") return value;
+  throw new Error('theme 只能是 "light" 或 "dark"');
+}
 
 export function readPoints(value: unknown): VectorAnchor[] | null {
   if (value === undefined) return null;
@@ -138,20 +145,26 @@ export function assertGradientTokens(store: DocStore, args: Record<string, unkno
 
 /** 面向 agent 的拒绝文案：码在最前，便于客户端分支；Token 名是数据，原样带出。 */
 function nearestColorTokensMessage(store: DocStore, field: string, literal: unknown): string {
-  const colors = Object.entries(store.doc.tokens).filter(([, entry]) => entry.type === "color");
+  const colors = Object.entries(store.doc.tokens)
+    .filter(([, entry]) => entry.type === "color")
+    .map(([name]) => {
+      const resolved = resolveTokenValue(store.doc, name, "light", "color");
+      return resolved.kind === "value" && typeof resolved.value === "string" ? { name, value: resolved.value } : null;
+    })
+    .filter((c): c is { name: string; value: string } => c !== null);
   if (colors.length === 0) {
     return `TOKEN_REQUIRED: ${field} must reference a token, but this document has no color tokens. call define_token first.`;
   }
   const value = String(literal ?? "");
   const ranked = colors
-    .map(([name, entry]) => ({ name, value: String(entry.value), d: colorDistance(value, entry.value) }))
+    .map(({ name, value: hex }) => ({ name, value: hex, d: colorDistance(value, hex) }))
     // 色距算不出来的排最后，并且明说"没算过"，别假装给出过距离
     .sort((x, y) => (x.d ?? Number.POSITIVE_INFINITY) - (y.d ?? Number.POSITIVE_INFINITY))
     .slice(0, 3)
     // OKLab 的 ΔE 是 0–1 量级（#3366ff 与 #4477ff 只差 0.045），直接 toFixed(1) 会全压成 0.0；
     // 按惯例 ×100 展示，既保住分辨率，排序也不变
     .map((c) => (c.d === null ? `${c.name} ${c.value}` : `${c.name} ${c.value} (ΔE ${(c.d * 100).toFixed(1)})`));
-  const anyDistance = colors.some((c) => colorDistance(value, c[1].value) !== null);
+  const anyDistance = colors.some((c) => colorDistance(value, c.value) !== null);
   return `TOKEN_REQUIRED: ${field} must reference a token${
     anyDistance ? "" : ` (value "${value}" is not a parseable color)`
   }. nearest tokens: ${ranked.join(", ")}`;
@@ -355,6 +368,15 @@ export function applyNodeArgs(args: Record<string, unknown>, baseLayout?: Layout
   ] as const;
   for (const key of keys) {
     if (args[key] !== undefined) (patch as Record<string, unknown>)[key] = args[key];
+  }
+  // 主题覆盖（ADR-0042）：只有页面与画板能带；null = 删掉覆盖、回到继承
+  if (args.themeMode !== undefined) {
+    const mode = args.themeMode;
+    if (mode !== "light" && mode !== "dark" && mode !== null) {
+      throw new Error('themeMode 只能是 "light"、"dark" 或 null（null = 继承）');
+    }
+    // null = 删除字段（继承）：spread 合并时 undefined 等价于没有这个键，落盘也不会留 null
+    patch.themeMode = mode === null ? undefined : mode;
   }
   const layout = layoutPatchFrom(args.layout);
   if (layout) {

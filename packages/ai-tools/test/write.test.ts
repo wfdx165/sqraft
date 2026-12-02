@@ -953,17 +953,61 @@ describe("AI 工具：设计 Token", () => {
       ok: true,
       path: "color/brand",
     });
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
 
     await run("define_token", { path: "color/brand", type: "color", value: "rgba(0, 0, 0, 0.5)" });
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "rgba(0, 0, 0, 0.5)" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "rgba(0, 0, 0, 0.5)"  } });
 
     // 8 位 hex（带 alpha）也是合法颜色，应用自身的阴影默认色就用这种写法
     await run("define_token", { path: "color/overlay", type: "color", value: "#0f172a29" });
-    expect(store.doc.tokens["color/overlay"]).toEqual({ type: "color", value: "#0f172a29" });
+    expect(store.doc.tokens["color/overlay"]).toEqual({ type: "color", values: { light: "#0f172a29"  } });
 
     await run("define_token", { path: "spacing/md", type: "number", value: 12 });
-    expect(store.doc.tokens["spacing/md"]).toEqual({ type: "number", value: 12 });
+    expect(store.doc.tokens["spacing/md"]).toEqual({ type: "number", values: { light: 12  } });
+  });
+
+  it("define_token 的 darkValue：写入两列、只给 value 时保留深色列、null 清掉", async () => {
+    const { store, run } = setup();
+    const res = await call(run, "define_token", {
+      path: "color/bg",
+      type: "color",
+      value: "#ffffff",
+      darkValue: "#111111",
+    });
+    expect(res).toMatchObject({ ok: true, path: "color/bg", value: "#ffffff", darkValue: "#111111" });
+    expect(store.doc.tokens["color/bg"]).toEqual({ type: "color", values: { light: "#ffffff", dark: "#111111" } });
+
+    // 只改浅色：深色列保留（UI 编辑同一条路径）
+    await run("define_token", { path: "color/bg", type: "color", value: "#fafafa" });
+    expect(store.doc.tokens["color/bg"]).toEqual({ type: "color", values: { light: "#fafafa", dark: "#111111" } });
+
+    // 显式 null：清掉深色列，回到"回退浅色"
+    await run("define_token", { path: "color/bg", type: "color", value: "#fafafa", darkValue: null });
+    expect(store.doc.tokens["color/bg"]).toEqual({ type: "color", values: { light: "#fafafa" } });
+  });
+
+  it("define_token 的 darkValue：数值 Token 拒绝、非法值报可读错误", async () => {
+    const { run } = setup();
+    await expect(
+      run("define_token", { path: "size/body", type: "number", value: 16, darkValue: 18 }),
+    ).rejects.toThrow(/TOKEN_MODE_UNSUPPORTED/);
+    await expect(
+      run("define_token", { path: "color/x", type: "color", value: "#fff", darkValue: "nope" }),
+    ).rejects.toThrow(/颜色/);
+    await expect(
+      run("define_token", { path: "color/x", type: "color", value: "#fff", darkValue: 12 }),
+    ).rejects.toThrow(/颜色/);
+  });
+
+  it("get_tokens 仍是按路径为键的表：value 是浅色、darkValue 仅在有深色列时出现", async () => {
+    const { run } = setup();
+    await run("define_token", { path: "color/a", type: "color", value: "#111111" });
+    await run("define_token", { path: "color/b", type: "color", value: "#222222", darkValue: "#dddddd" });
+    const res = (await call(run, "get_tokens")) as { tokens: Record<string, Record<string, unknown>> };
+    expect(res.tokens).toEqual({
+      "color/a": { type: "color", value: "#111111" },
+      "color/b": { type: "color", value: "#222222", darkValue: "#dddddd" },
+    });
   });
 
   it("define_token 拒绝非法路径 / 类型 / 取值 / 改类型", async () => {
@@ -988,11 +1032,11 @@ describe("AI 工具：设计 Token", () => {
 
     await run("rename_token", { from: "color/brand", to: "color/primary" });
     expect(store.doc.tokens["color/brand"]).toBeUndefined();
-    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(store.doc.nodes[nodeId].style.fill).toEqual({ token: "color/primary" });
 
     store.undo();
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(store.doc.nodes[nodeId].style.fill).toEqual({ token: "color/brand" });
   });
 
@@ -1032,7 +1076,7 @@ describe("AI 工具：设计 Token", () => {
 
     await expect(run("delete_token", { path: "color/brand" })).rejects.toThrow(/仍被 1 个节点引用/);
     await expect(run("delete_token", { path: "color/brand" })).rejects.toThrow(/detach=true/);
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(store.doc.nodes[nodeId].style.fill).toEqual({ token: "color/brand" });
   });
 
@@ -1048,7 +1092,7 @@ describe("AI 工具：设计 Token", () => {
     expect(store.doc.nodes[nodeId].style.fill).toEqual({ value: "#3366ff" });
 
     store.undo();
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(store.doc.nodes[nodeId].style.fill).toEqual({ token: "color/brand" });
   });
 
@@ -1346,8 +1390,8 @@ describe("AI 工具：原型链接", () => {
 describe("AI 工具：渐变入参", () => {
   it("create_node 接受 fillGradient；严格模式要求 stop 引用 Token", async () => {
     const { store, run } = setup();
-    store.doc.tokens["color/a"] = { type: "color", value: "#000000" };
-    store.doc.tokens["color/b"] = { type: "color", value: "#ffffff" };
+    store.doc.tokens["color/a"] = { type: "color", values: { light: "#000000"  } };
+    store.doc.tokens["color/b"] = { type: "color", values: { light: "#ffffff"  } };
 
     const created = await call(run, "create_node", {
       kind: "rect",

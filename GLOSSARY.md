@@ -258,12 +258,24 @@ _Avoid_: 变体切换器（作为独立概念）
 _Avoid_: 状态、款式
 
 **设计 Token（Token）**：
-命名的设计决策值（颜色、间距、字号、圆角、阴影），节点通过引用消费；单一取值，不引入模式/主题维度。数值 Token 通过 `fontSizeToken` / `lineHeightToken` / `letterSpacingToken` / `paragraphSpacingToken` / `strokeWidthToken` / `cornerRadiusTokens` / `gapToken` / `crossGapToken` / `paddingTokens` 被节点引用，圆角可逐角、内边距可逐边绑定。
+命名的设计决策值（颜色、间距、字号、圆角、阴影），节点通过引用消费。颜色与渐变 Token 带 `light` / `dark` 两列取值，`dark` 缺省即与 `light` 同值；数值 Token 只有单值。数值 Token 通过 `fontSizeToken` / `lineHeightToken` / `letterSpacingToken` / `paragraphSpacingToken` / `strokeWidthToken` / `cornerRadiusTokens` / `gapToken` / `crossGapToken` / `paddingTokens` 被节点引用，圆角可逐角、内边距可逐边绑定。
 _Avoid_: 样式变量
 
 **设计系统面板（Design System）**：
-左栏第三个 tab，把 Token 表按路径前缀分组展示的查看与维护入口：改值、新增、双击改名；写入统一走命令（`token.define` / `token.rename`）。
-_Avoid_: 变量面板、主题面板
+左栏第三个 tab，把 Token 表按路径前缀分组展示的查看与维护入口：改值（颜色行为 Light / Dark 两列）、新增、双击改名、默认主题与严格模式开关；写入统一走命令（`token.define` / `token.rename` / `doc.setDefaultTheme`）。
+_Avoid_: 变量面板
+
+**主题（Theme）**：
+Token 的一套取值；v1 只有 `light` / `dark` 两个模式，颜色与渐变 Token 各有一列，数值 Token 只有一列。文档有默认主题（`defaultTheme`，随文件保存），页面与画板可覆盖；编辑器另有一个不落盘的预览主题。
+_Avoid_: 配色模式、暗色模式（作为独立概念）、皮肤
+
+**主题覆盖（Theme override）**：
+页面或画板上的 `themeMode`，对整棵子树生效，就近祖先胜出；组件母版不带主题，实例跟随渲染位置。
+_Avoid_: 局部主题、继承链
+
+**Token 别名（Token alias）**：
+Token 的值指向另一个同类型 Token（`{ alias: "color/neutral/900" }`），运行时解析、不展开；链深上限 8 层，成环写入即拒。
+_Avoid_: 引用变量、继承 Token
 
 **快捷键（Shortcut）**：
 动作的可配置键位绑定；默认表在 `shortcuts.ts`，改动以差异形式存 `localStorage`，与文档无关。

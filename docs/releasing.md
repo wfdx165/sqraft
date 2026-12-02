@@ -107,14 +107,14 @@ pnpm dist          # clean → 类型检查 + 构建 → 签名 → 公证 + sta
 **Windows（另一台机器）**
 
 仓库拉到 Windows，`pnpm install && pnpm dist`（按宿主平台出 x64 的 NSIS 安装器），
-得到 `release/Sqraft-Setup-<version>.exe`，并在那台机器上按第 4 节的清单手点一遍。
+得到 `release/Sqraft-<version>-windows-x64-setup.exe`，并在那台机器上按第 4 节的清单手点一遍。
 把 exe 拷回 mac 的 `apps/desktop/release/`。
 
 **创建 draft**
 
 ```bash
 pnpm release
-# 或：pnpm release --win ~/Downloads/Sqraft-Setup-0.0.5.exe
+# 或：pnpm release --win ~/Downloads/Sqraft-0.0.5-windows-x64-setup.exe
 ```
 
 依次执行：预检（发布说明存在、版本大于最新已发布版本、发行仓没有同名 release、gh 可用且仓库 public、
@@ -151,18 +151,18 @@ draft 阶段线上不可见（`/releases/latest` 仍指向上一个版本），�
 
 ```bash
 gh release upload v<version> \
-  apps/desktop/release/Sqraft-<version>-arm64.dmg \
-  apps/desktop/release/Sqraft-<version>-arm64.zip \
-  apps/desktop/release/Sqraft-<version>-x64.dmg \
-  apps/desktop/release/Sqraft-<version>-x64.zip \
-  apps/desktop/release/Sqraft-Setup-<version>.exe \
+  apps/desktop/release/Sqraft-<version>-macos-arm64.dmg \
+  apps/desktop/release/Sqraft-<version>-macos-arm64.zip \
+  apps/desktop/release/Sqraft-<version>-macos-x64.dmg \
+  apps/desktop/release/Sqraft-<version>-macos-x64.zip \
+  apps/desktop/release/Sqraft-<version>-windows-x64-setup.exe \
   apps/desktop/release/latest.json \
   --repo wfdx165/sqraft --clobber
 ```
 
 可选参数：
 
-- `pnpm release --win <路径>`：把指定 exe 复制成 `Sqraft-Setup-<version>.exe` 放进 `release/`
+- `pnpm release --win <路径>`：把指定 exe 复制成 `Sqraft-<version>-windows-x64-setup.exe` 放进 `release/`
 - `pnpm release --publish`：验收后直接正式发布（跳过 draft）
 - `pnpm release --preflight`：只跑检查（发布说明 + README + GitHub 侧），不构建、不上传
 
@@ -173,8 +173,15 @@ gh release view v0.0.2 --repo wfdx165/sqraft --json isDraft,assets \
   --jq '{draft:.isDraft, assets:[.assets[].name]}'
 ```
 
-应看到六个资产：`Sqraft-<version>-arm64.dmg`、`Sqraft-<version>-arm64.zip`、
-`Sqraft-<version>-x64.dmg`、`Sqraft-<version>-x64.zip`、`Sqraft-Setup-<version>.exe`、`latest.json`。
+应看到六个资产：`Sqraft-<version>-macos-arm64.dmg`、`Sqraft-<version>-macos-arm64.zip`、
+`Sqraft-<version>-macos-x64.dmg`、`Sqraft-<version>-macos-x64.zip`、
+`Sqraft-<version>-windows-x64-setup.exe`、`latest.json`。
+
+**产物命名**（0.1.3 起）：文件名带平台段，macOS 是 `Sqraft-<version>-macos-<arch>.dmg|zip`，
+Windows 是 `Sqraft-<version>-windows-x64-setup.exe`；`setup` 标明是安装器。
+0.1.2 及以前仍是无平台段的旧名，**线上旧资产不重命名**。
+`latest.json` 的五个键（`mac-arm64` / `mac-arm64-dmg` / `mac-x64` / `mac-x64-dmg` / `win-x64`）
+保持不变——客户端按清单里的 URL 下载，不解析文件名，所以改名不影响自动更新。
 
 macOS 装一次再发布。**用浏览器下载**（这样会带上隔离标记，才是用户真实路径），别用 `gh`：
 
@@ -196,7 +203,7 @@ xcrun stapler validate "$APP"                      # 应为 The validate action 
 
 首次验证时建议再开一个干净的 macOS 用户账号（Gatekeeper 有缓存，同一账号重复安装看不准）。
 
-Windows 侧在装过 `Sqraft-Setup-<version>.exe` 的机器上确认：
+Windows 侧在装过 `Sqraft-<version>-windows-x64-setup.exe` 的机器上确认：
 
 - 安装向导能改目录；安装后开始菜单与桌面都有快捷方式；卸载后 `%APPDATA%\Sqraft` 还在
 - 双击 `.sqraft` 文件能直接打开
@@ -307,7 +314,7 @@ pnpm --filter @sqraft/desktop run check:readmes
 }
 ```
 
-- `win-x64` 指向 `Sqraft-Setup-<version>.exe`；Windows 客户端当前只读 `version` 做提示，键为以后接静默安装预留
+- `win-x64` 指向 `Sqraft-<version>-windows-x64-setup.exe`；Windows 客户端当前只读 `version` 做提示，键为以后接静默安装预留
 - `minOS`（可选，当前不填）：值在 `apps/desktop/update.config.json` 的 `minOS`；`pnpm release` 会读两个 `.app` 的 `LSMinimumSystemVersion` 交叉校验——抬了下限却没填、或 `minOS` 低于下限，直接中止。0.1.2 起客户端识别，低于该版本的系统只提示、不下载（ADR-0049）
 - Windows 客户端至少到 0.2 只提示，不下载、不安装；NSIS 静默升级不在本轮范围（ADR-0049）
 - 仓库地址的唯一真源：`apps/desktop/update.config.json`（客户端与脚本读同一份）

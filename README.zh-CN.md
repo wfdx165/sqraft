@@ -14,10 +14,10 @@
 
 ### [⬇ 下载最新版](https://github.com/wfdx165/sqraft/releases/latest)
 
-- **macOS 11.7 及以上（0.1.2 起）· Apple Silicon** · 约 120 MB · `Sqraft-<版本>-arm64.dmg`
-- **macOS 11.7 及以上（0.1.2 起）· Intel** · 约 120 MB · `Sqraft-<版本>-x64.dmg`
-- **Windows · x64** · 约 100 MB · 未签名
-- 在 Releases 页面的 **Assets** 里按芯片选对应的 `.dmg`（`arm64` / `x64`）或 `Sqraft-Setup-<版本>.exe`；对应的 `.zip` 是 macOS 自动更新下载的包
+- **macOS 11.7 及以上（0.1.2 起）· Apple Silicon** · 约 120 MB · `Sqraft-<版本>-macos-arm64.dmg`
+- **macOS 11.7 及以上（0.1.2 起）· Intel** · 约 120 MB · `Sqraft-<版本>-macos-x64.dmg`
+- **Windows · x64** · 约 100 MB · 未签名 · `Sqraft-<版本>-windows-x64-setup.exe`
+- 在 Releases 页面的 **Assets** 里按芯片选对应的 `.dmg`（`arm64` / `x64`）或 Windows 安装器；对应的 `macos` `.zip` 是 macOS 自动更新下载的包
 - Windows 需要 Windows 10 22H2 或 Windows 11（x64）；Linux 暂不支持
 - 历史版本与更新说明见 [Releases](https://github.com/wfdx165/sqraft/releases)
 
@@ -33,7 +33,7 @@
 
 ### Windows
 
-1. 双击 `Sqraft-Setup-<版本>.exe`；安装器未签名，SmartScreen 会拦一下，点 **更多信息 → 仍要运行**
+1. 双击 `Sqraft-<版本>-windows-x64-setup.exe`；安装器未签名，SmartScreen 会拦一下，点 **更多信息 → 仍要运行**
 2. 向导里可以改安装目录；默认按当前用户安装，不需要管理员权限。开始菜单与桌面都会创建快捷方式，不想要桌面那个直接删掉即可
 3. 双击任意 `.sqraft` 文件即可用 Sqraft 打开
 4. 更新是手动的：有新版本时应用会显示「前往下载」胶囊，点开 Releases 页面重新安装；卸载后数据仍保留在 `%APPDATA%\Sqraft`
