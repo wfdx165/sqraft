@@ -2153,7 +2153,7 @@ describe("迁移：formatVersion 1 → 2", () => {
       tokens: {},
     };
     migrateDoc(state as never, 11);
-    expect(state.formatVersion).toBe(12);
+    expect(state.formatVersion).toBe(CURRENT_FORMAT_VERSION);
     expect(state.nodes[path.id].vector).toEqual({
       contours: [{ closed: true, anchors }],
       fillRule: "nonzero",
