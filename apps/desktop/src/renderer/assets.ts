@@ -422,6 +422,7 @@ export function assetsForSave(doc: DocState): AssetRecord[] {
   const used = new Set<string>();
   for (const node of Object.values(doc.nodes)) {
     if (node.image?.assetId) used.add(node.image.assetId);
+    if (node.backgroundImage?.assetId) used.add(node.backgroundImage.assetId);
   }
   if (used.size === 0) return [];
   return allAssets().filter((asset) => used.has(asset.id));
