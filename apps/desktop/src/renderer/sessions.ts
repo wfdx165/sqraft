@@ -8,6 +8,7 @@
  * `store.ts` 的 `activateTab()`，因为那一步要搬 `ui` 字段并重绘画布。
  */
 import { markRaw, reactive, shallowReactive } from "vue";
+import { DocStore, createEmptyDoc, firstPageId, type DocState, type NodeId, type PageGroupId } from "@sqraft/core";
 import { DocStore, createEmptyDoc, firstPageId, type DocState, type NodeId, type ThemeMode } from "@sqraft/core";
 
 export type ToolKind = "select" | "frame" | "rect" | "ellipse" | "triangle" | "line" | "path" | "text";
@@ -43,6 +44,7 @@ export interface TabViewState {
   activePageId: NodeId | null;
   expandedPageId: NodeId | null;
   expandedLayers: Record<NodeId, boolean>;
+  collapsedGroups: Record<PageGroupId, boolean>;
   selection: NodeId[];
   instanceContext: NodeId[];
   mode: EditorMode;
@@ -77,6 +79,7 @@ function emptyView(state: DocState | null): TabViewState {
     activePageId: pageId,
     expandedPageId: pageId,
     expandedLayers: {},
+    collapsedGroups: {},
     selection: [],
     instanceContext: [],
     mode: "edit",

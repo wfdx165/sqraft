@@ -139,12 +139,13 @@ export function migrateDoc(state: DocState, fromVersion = state.formatVersion ??
     migrateV11to12(state);
     version = 12;
   }
-  // 13：Token 从单值 `value` 升级为按主题分列 `values`（ADR-0042）。
-  //     旧值原样搬进 light，不补 dark、不注入默认色——迁移后外观必须逐节点不变。
+  // 13：文档新增可选的 `pageGroups` 与页面 `groupId`。老文件缺省即无分组，归一为空数组。
   if (version < 13) {
+    state.pageGroups = Array.isArray(state.pageGroups) ? state.pageGroups : [];
     migrateV12to13(state);
     version = 13;
   }
+
   state.formatVersion = CURRENT_FORMAT_VERSION;
   return state;
 }

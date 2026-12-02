@@ -9,6 +9,8 @@
 import { nextTick, reactive } from "vue";
 import {
   firstPageId,
+  getVisiblePages,
+  isPageVisibleByGroup,
   NUMERIC_TOKEN_CHANGED,
   type ChangeListener,
   type Command,
@@ -16,6 +18,7 @@ import {
   type DocState,
   type DocStore,
   type NodeId,
+  type PageGroupId,
   type ThemeMode,
 } from "@sqraft/core";
 import { agentReport, clearAgentReport, setAgentReport, type AgentChange, type AgentDiagnostic } from "./agent-report";
@@ -211,6 +214,13 @@ export const ui = reactive({
   set expandedLayers(value: Record<NodeId, boolean>) {
     activeSession().view.expandedLayers = value;
   },
+  /** 左栏页面分组的折叠状态（纯 UI 状态，默认展开） */
+  get collapsedGroups(): Record<PageGroupId, boolean> {
+    return activeSession().view.collapsedGroups;
+  },
+  set collapsedGroups(value: Record<PageGroupId, boolean>) {
+    activeSession().view.collapsedGroups = value;
+  },
   /** 当前进入的实例上下文（栈，Esc 逐级退出） */
   get instanceContext(): NodeId[] {
     return activeSession().view.instanceContext;
@@ -259,8 +269,11 @@ docStore.subscribe((_state, changed) => {
   if (ui.expandedPageId && !docStore.doc.nodes[ui.expandedPageId]) {
     ui.expandedPageId = firstPageId(docStore.doc);
   }
-  if (ui.activePageId && !docStore.doc.nodes[ui.activePageId]) {
-    ui.activePageId = firstPageId(docStore.doc);
+  if (ui.activePageId) {
+    const active = docStore.doc.nodes[ui.activePageId];
+    if (!active || (active.type === "page" && !isPageVisibleByGroup(docStore.doc, active))) {
+      ui.activePageId = getVisiblePages(docStore.doc)[0]?.id ?? firstPageId(docStore.doc);
+    }
   }
   ui.selection = ui.selection.filter((id) => docStore.doc.nodes[id]);
   ui.instanceContext = ui.instanceContext.filter((id) => docStore.doc.nodes[id]?.type === "instance");
@@ -325,6 +338,7 @@ export function dispatch(cmd: Command | Command[], label?: string): void {
  * "点击定位"会静默无反应（与撤销清空是同一类问题）。
  */
 export function replaceDocument(state: DocState): void {
+  ui.collapsedGroups = {};
   docStore.replace(state);
   clearAgentReport();
 }
