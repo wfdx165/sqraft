@@ -57,7 +57,15 @@ export function headerOf(headers: Record<string, string | string[]>, name: strin
   return value ?? null;
 }
 
-type HopResult = { kind: "redirect"; location: string } | { kind: "response"; result: RequestResult };
+export type HopResult =
+  | { kind: "redirect"; location: string }
+  | { kind: "response"; result: RequestResult };
+
+/**
+ * 发一跳的实现。生产环境是 `requestOnce`（Electron `net`）；
+ * 测试注入假实现就能覆盖逐跳校验 / 重定向上限 / 大小上限，不必起 Electron。
+ */
+export type Transport = (url: URL, options: RequestOptions, deadline: number) => Promise<HopResult>;
 
 function abortError(signal: AbortSignal): Error {
   const reason = signal.reason;
@@ -173,8 +181,13 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
 /**
  * 发请求并跟随重定向：每一跳都过 `policy`，最多 `maxRedirects` 跳。
  * 返回的是**最终响应**，响应体留给调用方（下载要边收边算哈希）。
+ * `transport` 只在测试里替换（默认走 Electron `net`）。
  */
-export async function requestStream(rawUrl: string, options: RequestOptions = {}): Promise<RequestResult> {
+export async function requestStream(
+  rawUrl: string,
+  options: RequestOptions = {},
+  transport: Transport = requestOnce,
+): Promise<RequestResult> {
   const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_HEAD_TIMEOUT_MS);
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   let current: URL;
@@ -188,7 +201,7 @@ export async function requestStream(rawUrl: string, options: RequestOptions = {}
     if (options.policy && !options.policy(current)) {
       throw new Error(t("network.hostNotAllowed", { url: current.toString() }));
     }
-    const next = await requestOnce(current, options, deadline);
+    const next = await transport(current, options, deadline);
     if (next.kind === "response") {
       wireAbort(next.result, options.signal);
       return next.result;
@@ -229,9 +242,10 @@ function wireAbort(result: RequestResult, signal: AbortSignal | undefined): void
 export async function requestBytes(
   rawUrl: string,
   options: RequestOptions & { maxBytes?: number } = {},
+  transport?: Transport,
 ): Promise<BytesResult> {
   const limit = options.maxBytes ?? 1_000_000;
-  const response = await requestStream(rawUrl, options);
+  const response = await requestStream(rawUrl, options, transport);
   const declared = Number(headerOf(response.headers, "content-length") ?? "");
   if (Number.isFinite(declared) && declared > limit) {
     response.abort();
@@ -259,8 +273,12 @@ export async function requestBytes(
 }
 
 /** 只要状态码：拿到响应头就断开，不读响应体（"测试连接"用）。 */
-export async function requestStatus(rawUrl: string, options: RequestOptions = {}): Promise<number> {
-  const response = await requestStream(rawUrl, options);
+export async function requestStatus(
+  rawUrl: string,
+  options: RequestOptions = {},
+  transport?: Transport,
+): Promise<number> {
+  const response = await requestStream(rawUrl, options, transport);
   const status = response.status;
   response.abort();
   return status;

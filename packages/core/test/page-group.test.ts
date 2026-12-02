@@ -144,3 +144,90 @@ describe("PageGroup 模型与命令", () => {
     expect(migrated.pageGroups).toEqual([]);
   });
 });
+
+describe("PageGroup 锁定与删页的边界", () => {
+  function withLockedGroup() {
+    const store = new DocStore(createDocWithPage("归档页"));
+    const inside = firstPageId(store.doc)!;
+    const outside = createNode("page", { name: "新页", x: 1600, y: 0, width: 1440, height: 1024 });
+    store.apply({ type: "node.create", params: { nodes: [outside], parentId: null } });
+    const g1 = newGroupId();
+    store.apply({
+      type: "pageGroup.create",
+      params: { group: { id: g1, name: "v1.0.0", locked: true }, pageIds: [inside] },
+    });
+    return { store, inside, outside: outside.id, g1 };
+  }
+
+  it("锁定分组不接受移入（与界面一致），也不允许把页面移出", () => {
+    const { store, inside, outside, g1 } = withLockedGroup();
+
+    // 移入：分组级文案，不是"节点已锁定"
+    expect(() =>
+      store.apply({ type: "pageGroup.assignPages", params: { pageIds: [outside], groupId: g1 } }),
+    ).toThrow(/分组「v1\.0\.0」已锁定/);
+    expect(store.doc.nodes[outside].groupId).toBeUndefined();
+
+    // 移出：同样给分组级文案（操作对象是分组，指某个页面会让人以为那一页坏了）
+    let message = "";
+    try {
+      store.apply({ type: "pageGroup.assignPages", params: { pageIds: [inside], groupId: null } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("分组「v1.0.0」已锁定");
+    expect(message).not.toContain("节点");
+    expect(store.doc.nodes[inside].groupId).toBe(g1);
+  });
+
+  it("已在锁定分组里的页面再归到同一组是 no-op，不报错、不留撤销步", () => {
+    const { store, inside, g1 } = withLockedGroup();
+    const before = store.canUndo;
+    expect(() =>
+      store.apply({ type: "pageGroup.assignPages", params: { pageIds: [inside], groupId: g1 } }),
+    ).not.toThrow();
+    expect(store.doc.nodes[inside].groupId).toBe(g1);
+    expect(store.canUndo).toBe(before);
+  });
+
+  it("解散锁定分组给分组级文案", () => {
+    const { store, g1 } = withLockedGroup();
+    let message = "";
+    try {
+      store.apply({ type: "pageGroup.delete", params: { groupId: g1, mode: "ungroup" } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("分组「v1.0.0」已锁定");
+    expect(message).not.toContain("节点");
+  });
+
+  it("deletePages 不允许把文档删到一个页面都不剩（与界面同一口径）", () => {
+    const store = new DocStore(createDocWithPage("唯一一页"));
+    const only = firstPageId(store.doc)!;
+    const g1 = newGroupId();
+    store.apply({ type: "pageGroup.create", params: { group: { id: g1, name: "G" }, pageIds: [only] } });
+
+    expect(() => store.apply({ type: "pageGroup.delete", params: { groupId: g1, mode: "deletePages" } })).toThrow(
+      /至少要保留一个页面/,
+    );
+    expect(store.doc.nodes[only]).toBeDefined();
+
+    // 解散仍可用（页面保留），分组消失
+    store.apply({ type: "pageGroup.delete", params: { groupId: g1, mode: "ungroup" } });
+    expect(getPageGroups(store.doc)).toHaveLength(0);
+    expect(store.doc.nodes[only]).toBeDefined();
+  });
+
+  it("还有别的页在时 deletePages 照常删", () => {
+    const store = new DocStore(createDocWithPage("主流程"));
+    const keep = firstPageId(store.doc)!;
+    const drop = createNode("page", { name: "旧版", x: 1600, y: 0, width: 1440, height: 1024 });
+    store.apply({ type: "node.create", params: { nodes: [drop], parentId: null } });
+    const g1 = newGroupId();
+    store.apply({ type: "pageGroup.create", params: { group: { id: g1, name: "旧" }, pageIds: [drop.id] } });
+    store.apply({ type: "pageGroup.delete", params: { groupId: g1, mode: "deletePages" } });
+    expect(store.doc.nodes[drop.id]).toBeUndefined();
+    expect(store.doc.nodes[keep]).toBeDefined();
+  });
+});

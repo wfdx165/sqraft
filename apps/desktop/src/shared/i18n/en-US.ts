@@ -120,7 +120,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
 
   // Network proxy (ADR-0050)
   "settings.section.network": "Network",
-  "network.hint": "Update checks, update downloads and linked images on the canvas all use these settings. Changes apply immediately; no restart.",
+  "network.hint": "Update checks, update downloads and linked images on the canvas all use these settings. Changes apply immediately; no restart. Saving a new proxy address interrupts a download in progress — it restarts on the next check.",
   "network.mode": "Proxy mode",
   "network.mode.system": "System",
   "network.mode.direct": "Direct",
@@ -1064,6 +1064,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "core.token.exists": "Token \"{path}\" already exists and cannot be renamed to that",
   "core.doc.invalidTheme": "The default theme can only be light or dark (got \"{value}\")",
   "core.token.darkUnsupported": "Number token \"{path}\" has a single value and cannot take a dark value",
+  "core.token.invalidEntry": "Token \"{path}\" has a corrupted value (no light value). Set its value again",
   "core.slot.filled": "Slot \"{name}\" is filled by an instance; clear it first",
   "core.slot.nameExists": "Slot name \"{name}\" already exists",
   "core.slot.nested": "Slots cannot be nested",

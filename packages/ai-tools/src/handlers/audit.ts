@@ -41,6 +41,8 @@ type AuditProp = (typeof AUDIT_PROPS)[number];
 const NEAR_DELTA = 2;
 
 const MAX_SAMPLES = 20;
+/** 每个属性最多回报多少组取值（超出置 truncated）；样本之外还要限组数，避免超大响应。 */
+const MAX_GROUPS = 50;
 
 const COLOR_PROPS = new Set<AuditProp>(["fill", "stroke"]);
 
@@ -96,10 +98,27 @@ function resolvedColor(doc: DocState, paint: NonNullable<NodeStyle["fill"]>): st
   return resolved.kind === "value" && typeof resolved.value === "string" ? resolved.value : null;
 }
 
+/** 节点解析后的样式与布局：一次算好，数值属性与逐角 / 逐边共用（同 `resolveNumericStyle` 的口径）。 */
+interface ResolvedNode {
+  style: NodeStyle;
+  layout: LayoutSpec | undefined;
+}
+
+function resolvedNode(doc: DocState, node: DocNode): ResolvedNode {
+  return {
+    style: resolveNumericStyle(doc, node.style),
+    layout: node.layout ? resolveNumericLayout(doc, node.layout) : undefined,
+  };
+}
+
 /** 节点上某个属性的当前解析值（颜色给 hex，数值给数字）；没有该属性返回 null。 */
-function currentValue(doc: DocState, node: DocNode, prop: AuditProp): number | string | null {
-  const style = resolveNumericStyle(doc, node.style);
-  const layout = node.layout ? resolveNumericLayout(doc, node.layout) : undefined;
+function currentValue(
+  doc: DocState,
+  node: DocNode,
+  prop: AuditProp,
+  resolved: ResolvedNode = resolvedNode(doc, node),
+): number | string | null {
+  const { style, layout } = resolved;
   if (COLOR_PROPS.has(prop)) {
     const paint = style[prop as "fill" | "stroke"];
     if (!paint) return null;
@@ -154,10 +173,11 @@ function collect(
     // 子节点仍各自按自己的 `visible` 判断
     if (!node.visible && !includeHidden) return;
     scanned += 1;
+    const resolved = resolvedNode(doc, node);
 
     for (const prop of props) {
       if (prop === "cornerRadius" || prop === "padding") continue;
-      const value = currentValue(doc, node, prop);
+      const value = currentValue(doc, node, prop, resolved);
       if (value === null) continue;
       const token = COLOR_PROPS.has(prop)
         ? (node.style[prop as "fill" | "stroke"] as { token?: string } | undefined)?.token
@@ -165,16 +185,18 @@ function collect(
       add(prop, value, id, token);
     }
 
+    // 逐角 / 逐边报的是**渲染值**（Token 已解析），与其它数值属性同口径；
+    // 绑定关系仍单独记在 tokenRefs 里，agent 才分得清"归过"与"散落"。
     if (props.includes("cornerRadius")) {
       for (const key of CORNER_RADIUS_KEYS) {
-        const value = node.style.cornerRadius?.[key];
+        const value = resolved.style.cornerRadius?.[key];
         if (value === undefined) continue;
         add("cornerRadius", value, id, node.style.cornerRadiusTokens?.[key]);
       }
     }
     if (props.includes("padding")) {
       for (const side of PADDING_SIDE_KEYS) {
-        const value = node.layout?.padding?.[side];
+        const value = resolved.layout?.padding?.[side];
         if (value === undefined) continue;
         add("padding", value, id, node.layout?.paddingTokens?.[side]);
       }
@@ -236,7 +258,9 @@ export const handleAuditProps: Handler = async (ctx, args) => {
   let truncated = false;
   const resultProps = props.map((prop) => {
     const list = (byProp.get(prop) ?? []).sort((a, b) => b.nodeIds.length - a.nodeIds.length);
-    const items = list.map((group) => {
+    // 分组数也要有上限：几千个不同色值的稿子否则会返回一个几十万字符的响应
+    if (list.length > MAX_GROUPS) truncated = true;
+    const items = list.slice(0, MAX_GROUPS).map((group) => {
       // 逐角 / 逐边按"项"计数，但样本节点去重：一个节点绑了四个角不该在样本里出现四次
       const unique = [...new Set(group.nodeIds)];
       if (unique.length > MAX_SAMPLES) truncated = true;
@@ -250,6 +274,7 @@ export const handleAuditProps: Handler = async (ctx, args) => {
     return {
       prop,
       total: list.reduce((sum, group) => sum + group.nodeIds.length, 0),
+      groupCount: list.length,
       groups: items,
       ...(groupNear && COLOR_PROPS.has(prop) ? { near: nearGroups(items) } : {}),
     };
@@ -335,7 +360,8 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
 
   const byProp = new Map<AuditProp, number>();
   const skipped = new Map<string, Skip>();
-  let changed = 0;
+  /** 被改动的节点（去重）：`changed` 报节点数，`byProp` 报命中次数。 */
+  const touched = new Set<NodeId>();
 
   const skip = (reason: string, prop: AuditProp, nodeId: NodeId): void => {
     const key = `${reason}|${prop}`;
@@ -344,9 +370,9 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
     if (entry.sampleNodeIds.length < MAX_SAMPLES) entry.sampleNodeIds.push(nodeId);
     skipped.set(key, entry);
   };
-  const bump = (prop: AuditProp): void => {
+  const bump = (prop: AuditProp, nodeId: NodeId): void => {
     byProp.set(prop, (byProp.get(prop) ?? 0) + 1);
-    changed += 1;
+    touched.add(nodeId);
   };
 
   const visit = (id: NodeId): void => {
@@ -356,6 +382,8 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
     let layout = node.layout;
     let styleDirty = false;
     let layoutDirty = false;
+    // 与盘点同一口径：数值比较用解析后的值（Token 绑定不按字面量改写）
+    const resolved = resolvedNode(doc, node);
 
     for (const { prop, from, to } of replacements) {
       if (COLOR_PROPS.has(prop)) {
@@ -377,7 +405,7 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
         }
         style = { ...style, [key]: typeof to === "object" ? { token: to.token } : { value: to } };
         styleDirty = true;
-        bump(prop);
+        bump(prop, id);
         continue;
       }
 
@@ -388,12 +416,12 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
           if (result.layout) layout = result.layout;
           styleDirty = true;
           if (result.layout) layoutDirty = true;
-          bump(prop);
+          bump(prop, id);
         }
         continue;
       }
 
-      const value = currentValue(doc, node, prop);
+      const value = currentValue(doc, node, prop, resolved);
       if (value === null) continue;
       const bound = boundToken(node, prop);
       if (typeof from === "object") {
@@ -429,7 +457,7 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
           styleDirty = true;
         }
       }
-      bump(prop);
+      bump(prop, id);
     }
 
     if (styleDirty || (layoutDirty && layout)) {
@@ -451,7 +479,7 @@ export const handleReplaceProps: Handler = async (ctx, args) => {
 
   return JSON.stringify({
     ok: true,
-    changed,
+    changed: touched.size,
     byProp: Object.fromEntries(byProp),
     skipped: [...skipped.values()],
   });

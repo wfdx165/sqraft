@@ -99,4 +99,24 @@ describe("Token 健康检查：坏数据不炸", () => {
     expect(() => tokenHealth(s.doc)).not.toThrow();
     expect(tokenHealth(s.doc).filter((h) => h.path === "color/broken")).toEqual([]);
   });
+
+  it("重设坏条目的值能把它修好，不抛 TypeError", () => {
+    const s = store();
+    (s.doc.tokens as Record<string, unknown>)["color/broken"] = { type: "color" };
+    expect(() =>
+      s.apply({ type: "token.define", params: { path: "color/broken", tokenType: "color", value: "#123456" } }),
+    ).not.toThrow();
+    expect(s.doc.tokens["color/broken"]).toEqual({ type: "color", values: { light: "#123456" } });
+  });
+
+  it("删一条连值都没有的坏条目：报可读错误、Token 与撤销栈都不动", () => {
+    const s = store();
+    (s.doc.tokens as Record<string, unknown>)["color/broken"] = { type: "color" };
+    expect(() => s.apply({ type: "token.delete", params: { path: "color/broken" } })).toThrow(
+      /core\.token\.invalidEntry/,
+    );
+    // 关键：没有"删掉一半再抛错"——条目还在，也没有多出一笔撤销
+    expect(s.doc.tokens["color/broken"]).toEqual({ type: "color" });
+    expect(s.canUndo).toBe(false);
+  });
 });

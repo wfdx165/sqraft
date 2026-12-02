@@ -63,7 +63,7 @@ function legacyDoc(): DocState {
   return doc;
 }
 
-describe("Token 主题：12 → 13 迁移", () => {
+describe("Token 主题：迁移到当前版本", () => {
   it("单值搬进 light 列，不补 dark、不注入默认色", () => {
     const doc = migrateDoc(legacyDoc(), 12);
     expect(doc.formatVersion).toBe(CURRENT_FORMAT_VERSION);
@@ -71,6 +71,19 @@ describe("Token 主题：12 → 13 迁移", () => {
     expect(doc.tokens["size/body"]).toEqual({ type: "number", values: { light: 18 } });
     expect((doc.tokens["color/a"] as TokenEntry).values.dark).toBeUndefined();
     expect(doc.defaultTheme).toBe("light");
+  });
+
+  it("格式 13（page groups 那一版）的稿子也必须迁移 Token", () => {
+    // 13 被 page groups 占用：在 main 上保存过的稿子是 13 + 单值 Token。
+    // 若 Token 迁移仍挂在 `version < 13`，这些稿子会整段跳过，Token 填充全变洋红。
+    const doc = legacyDoc();
+    doc.formatVersion = 13;
+    doc.pageGroups = [];
+    const migrated = migrateDoc(doc, 13);
+    expect(migrated.formatVersion).toBe(CURRENT_FORMAT_VERSION);
+    expect(migrated.tokens["color/a"]).toEqual({ type: "color", values: { light: "#3366ff" } });
+    const rect = Object.values(migrated.nodes).find((n) => n.name === "R") as DocNode;
+    expect(resolvePaint(migrated, rect.style.fill)).toBe("#3366ff");
   });
 
   it("迁移后每个节点的解析结果与迁移前逐字段一致", () => {

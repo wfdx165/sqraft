@@ -120,7 +120,7 @@ export const zhCN = {
 
   // 网络代理（ADR-0050）
   "settings.section.network": "网络",
-  "network.hint": "更新检查、更新包下载与画布里的外链图片都走这里。改完立即生效，不会重启应用。",
+  "network.hint": "更新检查、更新包下载与画布里的外链图片都走这里。改完立即生效，不会重启应用。改了代理地址会中断正在进行的下载，下次检查会重新开始。",
   "network.mode": "代理模式",
   "network.mode.system": "跟随系统",
   "network.mode.direct": "直连",
@@ -1064,6 +1064,7 @@ export const zhCN = {
   "core.token.exists": "Token「{path}」已存在，不能重命名",
   "core.doc.invalidTheme": "默认主题只能是 light 或 dark（收到「{value}」）",
   "core.token.darkUnsupported": "数值 Token「{path}」只有一列取值，不能设深色值",
+  "core.token.invalidEntry": "Token「{path}」的取值已损坏（没有浅色值），请重新设置它的值",
   "core.slot.filled": "插槽「{name}」已被实例填充，请先清空",
   "core.slot.nameExists": "插槽名「{name}」已存在",
   "core.slot.nested": "插槽不能嵌套插槽",

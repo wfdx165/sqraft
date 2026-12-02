@@ -139,19 +139,27 @@ export function migrateDoc(state: DocState, fromVersion = state.formatVersion ??
     migrateV11to12(state);
     version = 12;
   }
-  // 13：文档新增可选的 `pageGroups` 与页面 `groupId`。老文件缺省即无分组，归一为空数组。
+  // 13：文档新增可选的 `pageGroups` 与页面 `groupId`（PR #12）。老文件缺省即无分组，归一为空数组。
+  //     注意这一号已被 page groups 占用：只补 pageGroups，不要在这里放别的迁移——
+  //     已经在 main 上存成 13 的文件不会再进这个分支。
   if (version < 13) {
     state.pageGroups = Array.isArray(state.pageGroups) ? state.pageGroups : [];
-    migrateV12to13(state);
     version = 13;
+  }
+  // 14：Token 单值 → 按主题分列；文档补 `defaultTheme`（ADR-0042）。
+  //     必须比 page groups 晚一号：13 的文件可能带着单值 Token（在 main 上保存的稿子），
+  //     用 `version < 13` 拦会把它们整段跳过，所有 Token 填充渲染成洋红。
+  if (version < 14) {
+    migrateV13to14(state);
+    version = 14;
   }
 
   state.formatVersion = CURRENT_FORMAT_VERSION;
   return state;
 }
 
-/** 12 → 13：Token 单值 → 按主题分列；文档补 `defaultTheme`（ADR-0042）。 */
-function migrateV12to13(state: DocState): void {
+/** 13 → 14：Token 单值 → 按主题分列；文档补 `defaultTheme`（ADR-0042）。 */
+function migrateV13to14(state: DocState): void {
   const tokens = state.tokens ?? {};
   for (const entry of Object.values(tokens)) {
     if (!entry || typeof entry !== "object") continue;

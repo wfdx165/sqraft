@@ -27,6 +27,11 @@ export function getPageGroup(state: DocState, groupId: PageGroupId | undefined):
   return state.pageGroups?.find((g) => g.id === groupId);
 }
 
+/** 分组锁定时统一的报错文案：指分组，不指某个页面（锁定是整组冻结）。 */
+function lockedGroupMessage(group: PageGroup): string {
+  return `分组「${group.name}」已锁定`;
+}
+
 /**
  * 列出属于某个分组的页面；`groupId === null` 返回未分组页面
  * （含指向不存在 groupId 的孤儿页，避免页面在左栏里凭空消失）。
@@ -125,8 +130,17 @@ export function validatePageGroupCommand(
       break;
     }
     case "pageGroup.delete": {
-      if (!groups.some((g) => g.id === cmd.params.groupId)) {
-        throw new Error(`分组 ${cmd.params.groupId} 不存在`);
+      const target = groups.find((g) => g.id === cmd.params.groupId);
+      if (!target) throw new Error(`分组 ${cmd.params.groupId} 不存在`);
+      // 锁定是整组冻结：解散 / 连同页面删除都要先解锁。
+      // 分组级检查必须放在展开之前——展开成 node.update 后只会得到"节点已锁定"，指错对象。
+      if (target.locked) throw new Error(lockedGroupMessage(target));
+      if (cmd.params.mode === "deletePages") {
+        const inGroup = getPagesInGroup(state, target.id);
+        // 与界面同一口径：删页不能让文档一个页面都不剩（GUI 侧也有前置提示，这里兜底 MCP / 直接调命令）
+        if (inGroup.length > 0 && inGroup.length >= getPages(state).length) {
+          throw new Error("至少要保留一个页面：不能删除分组内的全部页面");
+        }
       }
       break;
     }
@@ -138,12 +152,22 @@ export function validatePageGroupCommand(
     }
     case "pageGroup.assignPages": {
       const { pageIds, groupId } = cmd.params;
-      if (groupId !== null && !groups.some((g) => g.id === groupId)) {
+      const target = groupId === null ? undefined : groups.find((g) => g.id === groupId);
+      if (groupId !== null && !target) {
         throw new Error(`分组 ${groupId} 不存在`);
       }
       for (const pid of pageIds) {
         const node = state.nodes[pid];
         if (!node || node.type !== "page") throw new Error(`节点 ${pid} 不是页面，无法归入分组`);
+      }
+      // 只检查真正发生迁移的页面（已经在目标组里的 no-op 不该在锁定组上抛错）
+      const movers = pageIds.filter((pid) => (state.nodes[pid]?.groupId ?? null) !== groupId);
+      if (movers.length === 0) break;
+      // 与界面一致：锁定分组既不接受移入，也不允许把页面移出（先解锁）。
+      if (target?.locked) throw new Error(lockedGroupMessage(target));
+      for (const pid of movers) {
+        const source = getPageGroup(state, state.nodes[pid]?.groupId ?? undefined);
+        if (source?.locked) throw new Error(lockedGroupMessage(source));
       }
       break;
     }
@@ -189,10 +213,13 @@ export function expandPageGroupCommand(
     }
     case "pageGroup.assignPages": {
       const { pageIds, groupId } = cmd.params;
-      return pageIds.map((pageId) => ({
-        type: "node.update" as const,
-        params: { nodeId: pageId, patch: { groupId: groupId ?? undefined } },
-      }));
+      // 已在目标组的页面不产生命令：避免"no-op 也被锁链拦下"，也不制造空撤销步
+      return pageIds
+        .filter((pageId) => (state.nodes[pageId]?.groupId ?? null) !== groupId)
+        .map((pageId) => ({
+          type: "node.update" as const,
+          params: { nodeId: pageId, patch: { groupId: groupId ?? undefined } },
+        }));
     }
   }
 }

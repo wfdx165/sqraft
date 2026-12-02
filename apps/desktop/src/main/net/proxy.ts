@@ -3,9 +3,10 @@
  *
  * - 一处配置作用于 `session.defaultSession`：更新检查、更新包下载、外链图，
  *   以及以后账号登录都自动继承；MCP 走 `127.0.0.1`，由默认绕过规则挡在外面。
- * - 改设置立即生效：`setProxy` 只影响新请求，因此还要 `closeAllConnections()` 掐掉
- *   挂在旧代理上的连接。**代价是正在进行的下载会失败**（由看门狗 / 下次检查重试），
- *   这是"立即生效"的必要开销，不是 bug。
+ * - 改设置立即生效：`setProxy` 只影响新请求，所以**代理规则变化**时还要
+ *   `closeAllConnections()` 掐掉挂在旧代理上的连接。代价是正在进行的下载会失败
+ *   （由看门狗收尾、下次检查重来），这是"立即生效"的必要开销，不是 bug；
+ *   只改凭据 / 绕过列表时不掐连接，不打断在途下载。
  * - 绝不自动回退：用户配了代理就必须走代理，连不上就按错误分类提示。
  */
 import { app, ipcMain, safeStorage, session } from "electron";
@@ -44,6 +45,8 @@ const UPDATE_REPO = updateConfig.repo;
 
 let prefs: StoredNetworkPreferences = { mode: "system" };
 let resolved: ResolvedProxy = resolveProxy({ prefs, env: {} });
+/** 上一次真正下发给 Chromium 的规则：只有它变了才值得掐掉旧连接 */
+let appliedRules = "";
 /** 密码存着但解不开：换了机器或系统钥匙串不可用，界面要提示重填 */
 let passwordUnreadable = false;
 let loginBound = false;
@@ -81,9 +84,14 @@ async function applyProxy(reason: "init" | "settings"): Promise<void> {
   );
 
   await session.defaultSession.setProxy(resolved.config);
-  // 已建立的连接仍挂在旧代理上：关掉它们，新请求才会按新配置走。
-  // 注意这会掐断进行中的下载——立即生效的代价，别当成"不影响正在跑的任务"
-  session.defaultSession.closeAllConnections();
+  // 已建立的连接仍挂在旧代理上：规则变了就关掉它们，新请求才会按新配置走。
+  // 代价是进行中的下载会失败（由看门狗收尾，下次检查重来）——所以只在规则**真的**变化时做：
+  // 只改用户名 / 密码 / 绕过列表时没有旧连接要放弃，别白白打断正在跑的下载。
+  const nextRules = JSON.stringify(resolved.config);
+  if (nextRules !== appliedRules) {
+    session.defaultSession.closeAllConnections();
+    appliedRules = nextRules;
+  }
 
   logApp("info", "proxy: applied", {
     reason,

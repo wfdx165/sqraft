@@ -120,7 +120,7 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
 
   // ネットワークプロキシ（ADR-0050）
   "settings.section.network": "ネットワーク",
-  "network.hint": "更新の確認、更新パッケージのダウンロード、キャンバス上のリンク画像はここで設定した経路を使います。変更はすぐに反映され、再起動は不要です。",
+  "network.hint": "更新の確認、更新パッケージのダウンロード、キャンバス上のリンク画像はここで設定した経路を使います。変更はすぐに反映され、再起動は不要です。プロキシの設定を変えると進行中のダウンロードは中断され、次の確認でやり直されます。",
   "network.mode": "プロキシモード",
   "network.mode.system": "システムに従う",
   "network.mode.direct": "直接接続",
@@ -1064,6 +1064,7 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
   "core.token.exists": "トークン「{path}」はすでに存在するため、その名前に変更できません",
   "core.doc.invalidTheme": "既定のテーマは light か dark のみです（「{value}」を受信）",
   "core.token.darkUnsupported": "数値トークン「{path}」は単一の値のみで、ダーク値は設定できません",
+  "core.token.invalidEntry": "トークン「{path}」の値が壊れています（ライト値がありません）。値を設定し直してください",
   "core.slot.filled": "スロット「{name}」はインスタンスで入力済みです。先に空にしてください",
   "core.slot.nameExists": "スロット名「{name}」はすでに存在します",
   "core.slot.nested": "スロットをネストできません",

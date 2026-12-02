@@ -73,6 +73,8 @@ packages/ai-tools/src/
 
 页面是 `rootIds` 中的 `page` 节点（`rootIds` 同时装页面与主组件，`getPages` 按类型过滤），携带 `x / y / width / height`（默认 1440×1024），可在无限画布上自由拖动；新建页面自动放到最右侧页面之右（间距 160）。画布同时渲染所有页面，子节点坐标相对父容器（页面或画板），渲染与命中检测按祖先链累加偏移。
 
+**页面分组**：`doc.pageGroups`（`{ id, name, color?, visible?, locked?, defaultPageSize? }` + 页面上的 `groupId`）只是逻辑归组，页面仍在 `rootIds`，分组不改变坐标系、整页缓存与组件区语义。`visible === false` 的分组跳过渲染、命中、标签与原型流向；`locked === true` 是**整组冻结**——组内页面与子节点不可编辑，`pageGroup.assignPages` 既拒绝移入也拒绝移出，`pageGroup.delete` 两种模式都要先解锁，报错一律指向分组而不是某个页面；`deletePages` 不允许把文档删到一个页面都不剩。这些规则都在命令层（`validatePageGroupCommand`）落地，GUI 与 MCP 走同一条路径。
+
 节点公共字段：`id / type / name / parentId / children / x / y / width / height / rotation / opacity / visible / locked / clip`。坐标相对父节点内容区左上角，旋转绕自身中心；`clip` 只对画板/组件/实例生效。
 
 自动布局相关字段（子项侧）：`layoutSizingW/H`（fixed / hug / fill）、`layoutMinW/H`、`layoutMaxW/H`、`layoutAbsolute`。文本节点另有 `textAutoResize`（auto-width / auto-height / fixed）、`listType`、`truncate`。
@@ -249,7 +251,7 @@ interface RenderBackend {
 - **检查器**：颜色走填充/描边下拉；数值字段旁有 Token 按钮（`TokenLink`）打开 `TokenPicker`（只列数值 Token）。统一圆角/内边距的按钮一次绑四角/四边，分角/分边各自独立；手改字面量自动解绑对应槽位。
 - **主题**：文档 `defaultTheme`（落盘、可撤销）+ 每标签 `ui.previewTheme`（不落盘、不进撤销栈）+ 页面 / 画板 `node.themeMode`（缺席即继承，就近祖先胜出；组件母版不带，实例跟渲染位置）。上下文在 `drawDocument` 的深度优先遍历里随递归下传，**禁止**逐节点向上找祖先；`themeOf()` 只服务检查器、诊断、`screenshot(format:"text")` 这类一次性查询。导出、缩略图、演示各按本表的「导出跟随什么」取主题（`docs/specs/token-themes.md` §9）；
 - **别名**：值可以是 `{ alias: "color/neutral/900" }`，严格同类型、逐模式独立、链深 ≤ 8，成环或超深写入即拒，读取层按断链处理（洋红 + `TOKEN_ALIAS_CYCLE`）。删除仍被别名的 Token 直接拒绝并列出引用者，`token.rename` 在同事务里重写别名目标；
-- **体检**：`audit_props`（只读盘点散落值）/ `replace_props`（批量归一，一次撤销步），工具数 36 → 38（`docs/specs/design-audit.md`）；
+- **体检**：`audit_props`（只读盘点散落值）/ `replace_props`（批量归一，一次撤销步），工具数 40 → 42（`docs/specs/design-audit.md`）；
 - **Agent 纪律**：颜色与数值都可以引用 Token，也可以给字面量；两者同时出现时 Token 优先（ADR-0024）。
 
 ## 9. 文本与字体
@@ -385,7 +387,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 - **文件**：主进程负责系统对话框、字节搬运、原子写与 mtime 比对；`.sqraft` 的序列化/解析/迁移只在渲染层。全手动保存，无自动写回、无崩溃恢复。另存为在写盘**之前**比对其它标签已占用的路径（`samePath`，macOS / Windows 忽略大小写）：命中就返回 `conflict`、不改文件，避免两个标签指向同一份稿、互相覆盖。
 - **窗口**：单窗口多标签（Home + 文档标签，ADR-0041）；**每次启动把窗口铺满它上次所在那块屏的工作区**（不是 macOS 全屏模式，菜单栏与 Dock 仍在）；`⌘W` 关闭当前标签、在 Home 上等于关窗，`⌘Q` 退出；多个脏标签时关窗/退出用一个聚合对话框（保存全部 / 全部不保存 / 取消），`CloseGuard` 的上报是 `{ anyDirty, activeName, activeDirty }`；单实例转发打开请求；窗口位置与最近列表存 `userData/preferences.json`。macOS 用 `hiddenInset` 标题栏（左上红绿灯 + 58px 留白 + 拖拽条）；Windows 用系统默认标题栏、菜单栏常显，应用内不留那段留白（ADR-0033），顶部模块在 Windows 上直接从 12px 起。快捷键在 Windows 上显示为 `Ctrl+Shift+Z` 形式，内部存储仍是同一套规范串。
 - **欢迎页（Home 标签）**：常驻标签栏第 1 位、不可关闭（ADR-0041）；一张居中的玻璃卡分左右两栏。左栏是文档入口——品牌、新建 / 打开（带快捷键提示）、**最近 6 条（3×2，带当前活动页封面与相对时间，按文件修改时间排序，可两步清空）**、三个示例卡；右栏是 agent 接入——服务状态（监听中 / 在线会话数）、工具数、可复制的 endpoint、已检测客户端、三条提示词（未接入时作为「接入后可以这样用」的预览，复制始终可用）与设置深层链接。封面在保存 / 打开时由渲染层画成 480×300，主进程按「路径 + mtime」缓存在 `userData/thumbnails/`，旧文件打开后补一张，外部改过或已被移动的文件显示占位 / 置灰。三态（未启动 / 等待接入 / 已连接）见 ADR-0021 与 ADR-0026。
-- **出网**（ADR-0050）：主进程的外网请求只有两条实现路径——`main/net/client.ts`（`net.request`，Chromium 栈，跟随系统代理 / `setProxy`）与 `main/image-cache.ts`（同样是 `net.request`，带逐跳主机校验）。主进程全局 `fetch` 是 Node/undici，**不经过任何代理设置**，0.1.3 起更新器已从 `fetch` 迁走；新增出网点不要再用全局 `fetch`。代理是 `session.defaultSession.setProxy()` 的一处配置（设置 → 网络：跟随系统 / 直连 / 手动 http·https·socks5，环境变量仅作最低优先级），改设置立即生效、不打断在途下载、绝不自动回退；密码用 `safeStorage` 加密后存 `preferences.json` 的 `network` 段，`login` 事件只应答配置里的那台代理；系统代理由 `net/system-proxy.ts` 只读探测（Windows WinINET 注册表 / macOS `scutil --proxy`），仅用于界面展示。
+- **出网**（ADR-0050）：主进程的外网请求只有两条实现路径——`main/net/client.ts`（`net.request`，Chromium 栈，跟随系统代理 / `setProxy`）与 `main/image-cache.ts`（同样是 `net.request`，带逐跳主机校验）。主进程全局 `fetch` 是 Node/undici，**不经过任何代理设置**，0.1.3 起更新器已从 `fetch` 迁走；新增出网点不要再用全局 `fetch`。代理是 `session.defaultSession.setProxy()` 的一处配置（设置 → 网络：跟随系统 / 直连 / 手动 http·https·socks5，环境变量仅作最低优先级），改设置立即生效（代理规则变化会断开在途请求，只改凭据 / 绕过列表不打断）、绝不自动回退；密码用 `safeStorage` 加密后存 `preferences.json` 的 `network` 段，`login` 事件只应答配置里的那台代理；系统代理由 `net/system-proxy.ts` 只读探测（Windows WinINET 注册表 / macOS `scutil --proxy`），仅用于界面展示。
 - **菜单与快捷键**：系统级动作走菜单 role；文档编辑类动作仍由渲染层注册表独占，菜单点击只发送同一个动作 id（ADR-0011 的桌面补充）。
 - **MCP**：主进程协议层 + 本机 Streamable HTTP（`127.0.0.1:<port>`），详见 ADR-0026 与 §12。
 - **更新**（ADR-0029 / ADR-0033 / ADR-0049）：主进程负责检查（`releases/latest/download/latest.json`）：启动后 5 秒尝试查一次（受同一个 4 小时闸门约束，距上次成功不足 4 小时会跳过），运行期每 4 小时轮询、系统唤醒后补查，两次自动检查之间至少隔 4 小时（`CHECK_MIN_INTERVAL_MS`，`lastCheckAt` 只在成功检查后写）；就绪后轮询停链，手动「帮助 → 检查更新…」不受限制。设置里可关闭自动下载（`update.autoDownload`，关闭后只提示、走 `available`）；自动下载会等窗口失焦再开始（最多 30 分钟，期间状态为 `waiting`），7 天提醒同样等失焦再弹。macOS 会按 `process.arch` 下载对应架构的 zip（arm64 / x64）并校验 sha256、退出时用 detached 脚本替换 `.app`；备份 + 启动标记（60 秒）构成回滚：新版本没跑起来就换回旧包。Windows **只提示**：版本更新时状态置为 `available`，界面给「前往下载」打开 Releases 页面，不下载、不安装。清单可选 `minOS`（如 `"12.0"`）：0.1.2 起在可安装平台比较当前 macOS 版本，低于它或读不到系统版本时状态为 `incompatible`、不下载，界面提示并要求升级系统；此时「前往下载」打开 Releases 列表而不是 `/latest`（ADR-0049）。渲染层只显示状态、触发重启或打开下载页，不碰文件系统。只承诺 macOS arm64 / x64 的同架构就地更新；清单里没有当前架构的包时退化为「只提示、手动下载」（macOS 包自 2026-11 起用 Developer ID 签名并通过 Apple 公证，见 ADR-0034；替换脚本落位前校验新包签名与 Team）；只读位置（dmg 挂载点）提前拒绝。

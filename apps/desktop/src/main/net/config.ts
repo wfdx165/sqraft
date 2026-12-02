@@ -311,23 +311,8 @@ export function classifyNetworkError(error: unknown): NetworkErrorKind {
   return "other";
 }
 
-/** 错误分类对应的界面文案 key（更新面板与"测试连接"共用）。 */
-export function networkErrorKey(kind: NetworkErrorKind): MessageKey {
-  switch (kind) {
-    case "proxy":
-      return "network.error.proxy";
-    case "auth":
-      return "network.error.auth";
-    case "dns":
-      return "network.error.dns";
-    case "timeout":
-      return "network.error.timeout";
-    case "tls":
-      return "network.error.tls";
-    default:
-      return "network.error.other";
-  }
-}
+/** 错误分类对应的界面文案 key 在 `shared/network.ts`（渲染层也要用）；这里只做转发，保持既有 import 不变。 */
+export { networkErrorKey } from "../../shared/network";
 
 /**
  * 手动检查失败时要不要提示"去改代理"：

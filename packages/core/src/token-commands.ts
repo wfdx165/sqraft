@@ -5,7 +5,7 @@
  * （fill / stroke / 阴影颜色）与逆操作集中在这里维护。
  */
 import type { DocState, NodeId, TokenEntry } from "./model";
-import { isGradientValue, isTokenAlias } from "./model";
+import { isGradientValue, isTokenAlias, tokenColumnsOf } from "./model";
 import type { Command } from "./store";
 import { AppError } from "./errors";
 import {
@@ -34,8 +34,10 @@ export function applyTokenCommand(state: DocState, cmd: TokenCommand, changed: S
         throw new AppError("core.token.darkUnsupported", { path });
       }
       const prevToken = state.tokens[path];
+      // 用 `tokenColumnsOf`：手改坏的条目可能没有 `values`，直接读 `prevToken.values.dark` 会抛 TypeError
+      const prevColumns = tokenColumnsOf(prevToken);
       // `darkValue` 省略 = 保留原来的深色列（只改浅色时不误伤）；传 null = 明确清掉
-      const dark = darkValue === undefined ? prevToken?.values.dark : darkValue === null ? undefined : darkValue;
+      const dark = darkValue === undefined ? prevColumns.dark : darkValue === null ? undefined : darkValue;
       state.tokens[path] = {
         type: tokenType,
         values: dark === undefined ? { light: value } : { light: value, dark },
@@ -50,14 +52,16 @@ export function applyTokenCommand(state: DocState, cmd: TokenCommand, changed: S
         }
       }
       if (prevToken) {
+        // 原来那条连浅色值都没有（手改坏的条目）：撤销的正确目标是"回到没有这条 Token"
+        if (prevColumns.light === undefined) return { cmd: { type: "token.delete", params: { path } } };
         return {
           cmd: {
             type: "token.define",
             params: {
               path,
               tokenType: prevToken.type,
-              value: prevToken.values.light,
-              darkValue: prevToken.values.dark ?? null,
+              value: prevColumns.light,
+              darkValue: prevColumns.dark ?? null,
             },
           },
         };
@@ -69,6 +73,10 @@ export function applyTokenCommand(state: DocState, cmd: TokenCommand, changed: S
       const { path } = cmd.params;
       const prev = state.tokens[path];
       if (!prev) return { cmd: { type: "token.delete", params: { path } } };
+      const columns = tokenColumnsOf(prev);
+      // 先构造逆命令再删：坏条目（没有 values 也没有 value）不允许"删掉一半再抛错"，
+      // 那会留下一条既丢了 Token、又不进撤销栈的状态。
+      if (columns.light === undefined) throw new AppError("core.token.invalidEntry", { path });
       delete state.tokens[path];
       changed.add("__doc__" as NodeId);
       return {
@@ -77,8 +85,8 @@ export function applyTokenCommand(state: DocState, cmd: TokenCommand, changed: S
           params: {
             path,
             tokenType: prev.type,
-            value: prev.values.light,
-            darkValue: prev.values.dark ?? null,
+            value: columns.light,
+            darkValue: columns.dark ?? null,
           },
         },
       };

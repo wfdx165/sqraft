@@ -312,7 +312,7 @@ describe("节点剪贴板：旧载荷", () => {
     select([node.id]);
     expect(await copySelectionToClipboard()).toBe(true);
 
-    // 把载荷改回格式 13 之前的形状：Token 只有一个 `value`
+    // 把载荷改回两列化之前的形状：Token 只有一个 `value`
     const legacy = JSON.parse(clipboard) as { tokens: Record<string, unknown> };
     legacy.tokens["color/old"] = { type: "color", value: "#3366ff" };
     clipboard = JSON.stringify(legacy);

@@ -72,6 +72,33 @@ describe("audit_props：盘点", () => {
     expect(withHidden.props[0].groups[0].count).toBe(2);
     expect(withHidden.scope.nodes).toBe(3); // 页面 + 两个矩形（页面自身没有填充）
   });
+  it("逐角 / 逐边报解析后的值，绑定关系仍在 tokenRefs 里", async () => {
+    const { store, run, pageId } = setup();
+    await run("define_token", { path: "radius/sm", type: "number", value: 4 });
+    const made = await call(run, "create_node", { kind: "rect", parentId: pageId, fill: "#111111" });
+    const id = made.nodeId as string;
+    store.apply({
+      type: "node.update",
+      params: {
+        nodeId: id,
+        patch: {
+          style: {
+            ...store.doc.nodes[id].style,
+            cornerRadius: { topLeft: 8, topRight: 8, bottomRight: 8, bottomLeft: 8 },
+            cornerRadiusTokens: { topLeft: "radius/sm" },
+          },
+        },
+      },
+    });
+
+    const res = (await call(run, "audit_props", { props: ["cornerRadius"] })) as {
+      props: { groups: { value: number; count: number; tokenRefs: string[] }[] }[];
+    };
+    const groups = res.props[0].groups;
+    // 左上角渲染值是 4（Token 覆盖字面量 8），不是原始字面量
+    expect(groups.find((g) => g.tokenRefs.includes("radius/sm"))).toMatchObject({ value: 4, count: 1 });
+    expect(groups.find((g) => g.tokenRefs.length === 0)).toMatchObject({ value: 8, count: 3 });
+  });
 });
 
 describe("replace_props：归一", () => {
@@ -217,14 +244,45 @@ describe("replace_props：归一", () => {
     })) as { changed: number };
     expect(res.changed).toBe(0);
   });
+
+  it("changed 报节点数、byProp 报命中次数：同一节点命中两条也只算一个", async () => {
+    const { run, pageId } = setup();
+    await run("define_token", { path: "color/a", type: "color", value: "#111111" });
+    await run("create_node", { kind: "rect", parentId: pageId, fill: "#111111" });
+    const res = (await call(run, "replace_props", {
+      replacements: [
+        { prop: "fill", from: "#111111", to: "#222222" },
+        { prop: "fill", from: "#222222", to: { token: "color/a" } },
+      ],
+    })) as { changed: number; byProp: Record<string, number> };
+    expect(res.changed).toBe(1);
+    expect(res.byProp.fill).toBe(2);
+  });
+
+  it("分组数超上限时截断并置 truncated", async () => {
+    const { run, pageId } = setup();
+    // 55 个互不相同的色值 → 每个都是独立分组
+    for (let i = 0; i < 55; i += 1) {
+      await run("create_node", { kind: "rect", parentId: pageId, fill: `#${i.toString(16).padStart(6, "0")}` });
+    }
+    const res = (await call(run, "audit_props", { props: ["fill"] })) as {
+      truncated: boolean;
+      props: { groupCount: number; groups: unknown[] }[];
+    };
+    expect(res.truncated).toBe(true);
+    expect(res.props[0].groupCount).toBeGreaterThan(50);
+    expect(res.props[0].groups.length).toBe(50);
+  });
 });
 
+
 describe("工具表", () => {
-  it("audit_props 只读、replace_props 在 MUTATING_TOOLS 里，工具总数 38", () => {
+  // 工具总数只在这一处断言：每次加工具只改这里，别在各功能测试里各抄一份（合并时最容易撞）。
+  it("audit_props 只读、replace_props 在 MUTATING_TOOLS 里，工具总数 42", () => {
     const names = tools.map((tool) => tool.name);
     expect(names).toContain("audit_props");
     expect(names).toContain("replace_props");
-    expect(names).toHaveLength(38);
+    expect(names).toHaveLength(42);
     expect(MUTATING_TOOLS.has("replace_props")).toBe(true);
     expect(MUTATING_TOOLS.has("audit_props")).toBe(false);
   });

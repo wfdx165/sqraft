@@ -11,7 +11,7 @@ export type NodeId = string;
 export type PageGroupId = string;
 
 /** 当前文件格式版本：新增字段时 +1，并在 migrate 里补一段迁移。 */
-export const CURRENT_FORMAT_VERSION = 13;
+export const CURRENT_FORMAT_VERSION = 14;
 
 /** 节点类型的运行时真源（类型与搜索白名单都从这里取，避免两处手抄）。 */
 export const NODE_TYPES = [
@@ -396,6 +396,19 @@ export function tokenValueOf(entry: TokenEntry | undefined, mode: ThemeMode = "l
   // 手改坏或半迁移的文件可能没有 values：按"没有值"处理，由调用方走回退 / 洋红
   if (!values) return undefined;
   return values[mode] ?? values.light;
+}
+
+/**
+ * 条目的两列取值，兼容半迁移 / 手改坏的条目：没有 `values` 时回落到旧的单值 `value`。
+ *
+ * 读路径用 `tokenValueOf`（拿不到就当没有，画洋红）；**写路径**要用这个——
+ * 撤销一个删除、改一条坏条目都必须能把原值原样写回去，不能因为缺 `values` 抛 TypeError。
+ */
+export function tokenColumnsOf(entry: TokenEntry | undefined): { light?: TokenValue; dark?: TokenValue } {
+  if (!entry) return {};
+  if (entry.values) return entry.values;
+  const legacy = (entry as unknown as { value?: TokenValue }).value;
+  return legacy === undefined ? {} : { light: legacy };
 }
 
 /** 别名解析结果：调用方据此决定画洋红还是正常渲染。 */

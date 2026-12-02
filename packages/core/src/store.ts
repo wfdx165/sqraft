@@ -3,7 +3,17 @@
  * 确定性 + 可逆 + 可批量；GUI、AI、撤销重做全部走这里。
  */
 
-import type { ComponentPropertyDef, DocNode, DocState, NodeId, PageGroup, PageGroupId, TokenEntry, TokenType } from "./model";
+import type {
+  ComponentPropertyDef,
+  DocNode,
+  DocState,
+  NodeId,
+  PageGroup,
+  PageGroupId,
+  ThemeMode,
+  TokenType,
+  TokenValue,
+} from "./model";
 import { createNode, isRootNodeType, walkSubtree, worldRect } from "./model";
 import {
   applyPageGroupCommand,
@@ -12,8 +22,6 @@ import {
   isPageLockedByGroup,
   validatePageGroupCommand,
 } from "./page-group";
-import type { ComponentPropertyDef, DocNode, DocState, NodeId, ThemeMode, TokenType } from "./model";
-import { createNode, isRootNodeType, walkSubtree, worldRect, type TokenValue } from "./model";
 import { AppError } from "./errors";
 import { applyTokenCommand } from "./token-commands";
 import { clampSides } from "./polygon";

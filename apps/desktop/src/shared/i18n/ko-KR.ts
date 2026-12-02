@@ -120,7 +120,7 @@ export const koKR: Record<keyof typeof zhCN, string> = {
 
   // 네트워크 프록시(ADR-0050)
   "settings.section.network": "네트워크",
-  "network.hint": "업데이트 확인, 업데이트 패키지 다운로드, 캔버스의 외부 이미지가 모두 이 설정을 사용합니다. 변경은 즉시 적용되며 재시작이 필요 없습니다.",
+  "network.hint": "업데이트 확인, 업데이트 패키지 다운로드, 캔버스의 외부 이미지가 모두 이 설정을 사용합니다. 변경은 즉시 적용되며 재시작이 필요 없습니다. 프록시 설정을 바꾸면 진행 중인 다운로드가 중단되고 다음 확인에서 다시 시작됩니다.",
   "network.mode": "프록시 모드",
   "network.mode.system": "시스템 따르기",
   "network.mode.direct": "직접 연결",
@@ -1064,6 +1064,7 @@ export const koKR: Record<keyof typeof zhCN, string> = {
   "core.token.exists": "토큰 '{path}'이(가) 이미 있어 그 이름으로 바꿀 수 없습니다",
   "core.doc.invalidTheme": "기본 테마는 light 또는 dark만 가능합니다 (\"{value}\" 수신)",
   "core.token.darkUnsupported": "숫자 토큰 \"{path}\"은(는) 단일 값만 가지므로 다크 값을 설정할 수 없습니다",
+  "core.token.invalidEntry": "토큰 \"{path}\"의 값이 손상되었습니다(라이트 값 없음). 값을 다시 설정하세요",
   "core.slot.filled": "슬롯 '{name}'이(가) 인스턴스로 채워져 있습니다. 먼저 비우세요",
   "core.slot.nameExists": "슬롯 이름 '{name}'이(가) 이미 있습니다",
   "core.slot.nested": "슬롯을 중첩할 수 없습니다",

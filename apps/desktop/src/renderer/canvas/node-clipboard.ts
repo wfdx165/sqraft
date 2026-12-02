@@ -305,8 +305,8 @@ function sanitizePayload(payload: ClipboardPayload): ClipboardPayload | null {
 }
 
 /**
- * 载荷里的 Token 取值：0.1.2（格式 13 之前）是单值 `{ type, value }`，
- * 之后是按模式分列的 `values`。`PAYLOAD_VERSION` 没为格式 13 升级，所以旧载荷
+ * 载荷里的 Token 取值：0.1.2（格式 12）是单值 `{ type, value }`，
+ * 之后是按模式分列的 `values`。`PAYLOAD_VERSION` 没有跟着改格式升级，所以旧载荷
  * 仍然能通过校验——这里必须两种都认，否则粘贴会整次抛错。
  */
 function tokenValuesOf(entry: unknown): { light: TokenValue; dark?: TokenValue } | null {

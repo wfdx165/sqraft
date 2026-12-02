@@ -7,6 +7,7 @@
  */
 import { computed, onMounted, ref } from "vue";
 import type { NetworkEffective, NetworkState, NetworkTestResult, ProxyMode, SystemProxyInfo } from "../../../shared/ipc";
+import { networkErrorKey } from "../../../shared/network";
 import { t } from "../../i18n";
 import { showToast } from "../../toast";
 
@@ -103,7 +104,10 @@ const testText = computed(() => {
   if (result.status !== null) {
     return t(result.ok ? "network.testOk" : "network.testHttp", { status: result.status, ms: result.ms });
   }
-  return t("network.testFailed", { error: result.error ?? "" });
+  // 失败：先给一句归一后的原因（代理 / 认证 / DNS …），再附原文；"other" 不重复前缀
+  const reason = result.kind && result.kind !== "other" ? t(networkErrorKey(result.kind)) : "";
+  const detail = t("network.testFailed", { error: result.error ?? "" });
+  return reason ? `${reason} — ${detail}` : detail;
 });
 
 async function save(quiet = false): Promise<boolean> {

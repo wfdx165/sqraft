@@ -134,6 +134,12 @@ const NODE_SCHEMA: Record<string, unknown> = {
   visible: { type: "boolean" },
   locked: { type: "boolean" },
   clip: { type: "boolean", description: "仅 frame/component：裁剪子节点" },
+  themeMode: {
+    type: ["string", "null"],
+    enum: ["light", "dark", null],
+    description:
+      "主题覆盖（仅 page / frame）：light / dark 覆盖文档默认主题，null 删除覆盖、回到继承。其它节点类型会被拒绝",
+  },
   layoutSizingW: { type: "string", enum: ["fixed", "hug", "fill"] },
   layoutSizingH: { type: "string", enum: ["fixed", "hug", "fill"] },
   layoutMinW: { type: "number" },
@@ -798,12 +804,6 @@ const rawTools: ToolDefinition[] = [
           type: "string",
           enum: ["none", "vertical", "horizontal"],
           description: "页面在演示模式里的滚动方向（仅 page）；none = 不滚动",
-        },
-        themeMode: {
-          type: ["string", "null"],
-          enum: ["light", "dark", null],
-          description:
-            "主题覆盖（仅 page / frame）：light / dark 覆盖文档默认主题，null 删除覆盖、回到继承。其它节点类型会被拒绝",
         },
         crop: {
           type: "object",
