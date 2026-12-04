@@ -107,6 +107,7 @@ const api: SqraftApi = {
     download: () => ipcRenderer.invoke(CHANNELS.updateDownload) as Promise<boolean>,
     setAutoDownload: (enabled: boolean) =>
       ipcRenderer.invoke(CHANNELS.updateSetAutoDownload, enabled === true) as Promise<UpdateState>,
+    dismiss: (version: string) => ipcRenderer.invoke(CHANNELS.updateDismiss, version) as Promise<UpdateState>,
     onState: (handler: (state: UpdateState) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, next: UpdateState) => handler(next);
       ipcRenderer.on(CHANNELS.updateChanged, listener);

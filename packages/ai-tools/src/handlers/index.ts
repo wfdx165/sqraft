@@ -9,6 +9,7 @@ import * as pages from "./pages";
 import * as read from "./read";
 import * as tokens from "./tokens";
 import * as view from "./view";
+import * as icons from "./icons";
 import type { Handler } from "../types";
 
 export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
@@ -39,6 +40,7 @@ export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "set_interaction",
   "remove_interaction",
   "import_svg",
+  "insert_icon",
   "replace_props",
 ]);
 
@@ -84,5 +86,7 @@ export const handlers: Record<string, Handler> = {
   "inspect_layout": read.handleInspectLayout,
   "export_as": view.handleExportAs,
   "import_svg": view.handleImportSvg,
+  "search_icons": icons.handleSearchIcons,
+  "insert_icon": icons.handleInsertIcon,
   "screenshot": view.handleScreenshot,
 };

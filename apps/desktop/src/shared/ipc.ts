@@ -302,6 +302,8 @@ export interface UpdateState {
   supported: boolean;
   /** 自动下载开关（设置 → 高级）；关闭后只提示新版本 */
   autoDownload: boolean;
+  /** 用户手动关闭过更新横幅的版本：同一版本不再提示，出现更新版本时重新提示 */
+  dismissedVersion: string | null;
   /** 手动检查失败且当前走的是自配代理时，界面给一条"检查网络设置"的提示 */
   proxyHint: boolean;
 }
@@ -444,6 +446,8 @@ export interface SqraftApi {
     download(): Promise<boolean>;
     /** 自动下载开关：`false` 时只提示新版本（下次检查生效） */
     setAutoDownload(enabled: boolean): Promise<UpdateState>;
+    /** 关闭更新横幅：按版本记住，同一版本以后启动不再提示 */
+    dismiss(version: string): Promise<UpdateState>;
     /** 主进程推送的状态变化 */
     onState(handler: (state: UpdateState) => void): () => void;
   };
@@ -571,6 +575,7 @@ export const CHANNELS = {
   updateRestart: "update:restart",
   updateDownload: "update:download",
   updateSetAutoDownload: "update:set-auto-download",
+  updateDismiss: "update:dismiss",
   updateChanged: "update:changed",
   networkState: "network:state",
   networkSet: "network:set",

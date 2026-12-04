@@ -9,6 +9,9 @@ import { copySelectionAction } from "./canvas/node-clipboard";
 import { canDeletePage, deletePage } from "./canvas/page-actions";
 import { assignPagesToGroup, createPageGroup } from "./canvas/page-group-actions";
 import { enterPresenter } from "./presenter";
+import { beginIconReplace } from "./icon-library/icon-panel";
+import { selectedIconFrame } from "./icon-library/insert";
+import { isLocked } from "./canvas/hit";
 import { keyOf } from "./shortcuts";
 import { dispatch, docStore, hooks, select, ui } from "./store";
 import { duplicateVariant } from "./variant-actions";
@@ -204,6 +207,12 @@ export function openNodeMenu(nodeId: NodeId, position: { x: number; y: number })
       label: t("objectMenu.addVariant"),
       run: () => duplicateVariant(set.id, single.id),
     });
+  }
+
+  // 图标（icon/* 的 frame）：原地换一个图标，位置、尺寸、颜色都不动
+  const iconFrame = onlyOne ? selectedIconFrame() : null;
+  if (iconFrame && !isLocked(iconFrame.id)) {
+    items.push({ label: t("icons.replace"), run: () => beginIconReplace(iconFrame.id) });
   }
 
   items.push({ label: t("common.delete"), hint: "Del", danger: true, separator: true, run: () => hooks.deleteSelectionNow() });
