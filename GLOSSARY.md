@@ -23,6 +23,8 @@ Sqraft 是一款面向个人与小团队的**轻量级 UI 设计工具**：纯�
 | 填充规则 | Fill rule | 塗りつぶし規則 | 채우기 규칙 |
 | 文本 | Text | テキスト | 텍스트 |
 | 图片 | Image | 画像 | 이미지 |
+| 图标 | Icon | アイコン | 아이콘 |
+| 图标库 | Icon library | アイコンライブラリ | 아이콘 라이브러리 |
 | 组件 | Component | コンポーネント | 컴포넌트 |
 | 实例 | Instance | インスタンス | 인스턴스 |
 | 插槽 | Slot | スロット | 슬롯 |
@@ -94,6 +96,14 @@ _Avoid_: 群组、组合
 
 **图层（Layer）**：
 节点在层级面板中的呈现。说"图层面板"指节点树的可视化，不指另一种数据。
+
+**图标（Icon）**：
+内置 Lucide 图标落进文档后的形态：`icon/<name>` 的 frame（24 网格）+ 一条描边 path，不是独立的节点类型。
+_Avoid_: 图标节点、Icon 节点、SVG 素材
+
+**图标库（Icon library）**：
+随应用分发的 Lucide 目录（ISC，2177 个，24×24 线性），由 `scripts/build-icon-catalog.mjs` 生成；界面在左栏「图标」标签，MCP 用 `search_icons` / `insert_icon`（ADR-0051）。
+_Avoid_: 素材库（会与图片、组件混淆）
 
 **选区包围盒（Selection Bounds）**：
 多选时所有选中节点包围盒的并集（世界坐标，忽略旋转）。多选缩放、对齐与检查器的 X/Y/W/H 都以它为基准。

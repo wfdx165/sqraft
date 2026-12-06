@@ -26,16 +26,12 @@ const name = computed(() => (tab.value ? tabLabel(tab.value) : t("common.untitle
 </template>
 
 <style scoped>
+/* 位置由 App.vue 的顶部提示栈决定：更新横幅也在同一条栈里，两者上下排开 */
 .banner {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  translate: -50% 0;
-  z-index: 14;
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: min(680px, calc(100vw - 48px));
+  max-width: min(680px, 100%);
   padding: 8px 10px 8px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--hairline);

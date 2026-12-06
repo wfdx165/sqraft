@@ -3,6 +3,7 @@
  * 执行器在 handlers/ 下按工具名分派；两边要一起改。
  */
 import { NODE_TYPES } from "@sqraft/core";
+import { ICON_CATEGORY_IDS } from "./icon-categories";
 
 
 /** search_nodes 的 type 过滤白名单：直接取 core 的运行时类型表，新增类型不会漏。 */
@@ -1033,6 +1034,44 @@ const rawTools: ToolDefinition[] = [
     },
   },
   {
+    name: "search_icons",
+    description:
+      "在内置的 Lucide 图标库里搜索（约 2000 个，24×24 线性图标，无需联网）。query 支持英文名、英文标签和常用中文别名（如「设置」「搜索」「返回」）；category 可按分类过滤。返回最多 100 个图标名，插入时用 insert_icon 并传 name。",
+    readonly: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "关键词：英文图标名 / 标签 / 中文别名" },
+        category: {
+          type: "string",
+          enum: [...ICON_CATEGORY_IDS],
+          description: "可选分类过滤",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "返回数量上限，默认 40" },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "insert_icon",
+    description:
+      "把一个 Lucide 图标插入文档：生成一个 24 网格的 frame + 一条描边路径（描边 2、默认颜色 #111827），可继续用 update_node 改颜色或绑 Token。给 parentId 时插进该容器（自动布局容器会排在末尾），否则插到 pageId 页面中心；x/y 是相对父容器的左上角坐标。不认识的图标名会报错，先用 search_icons 查。一次调用一个撤销步。",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Lucide 图标名，如 search / arrow-left / settings" },
+        size: { type: "integer", minimum: 8, maximum: 256, description: "边长，默认 24" },
+        pageId: { type: "string", description: "目标页面 id；省略时用当前活动页" },
+        parentId: { type: "string", description: "父容器 id（frame / component）；省略时放到页面上" },
+        x: { type: "number", description: "相对父容器左上角的 x；省略时居中" },
+        y: { type: "number", description: "相对父容器左上角的 y；省略时居中" },
+      },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "screenshot",
     description:
       "截取当前画布视口为 PNG（data URL），用于自检生成结果。只包含设计稿本身（不含网格、选中框、参考线）。可用 region 只截文档坐标下的某个范围，例如某个画板。看不出图片的客户端用 format=\"text\"：返回区域内节点的几何、解析后的填充/描边颜色、文字与同一套诊断（最多 200 个节点），region 省略时取当前页页面框。",
@@ -1075,7 +1114,7 @@ const rawTools: ToolDefinition[] = [
 ];
 
 /** `app_info` / `app_state` 不作用于某一份文档，不需要 tabId。 */
-const TAB_FREE_TOOLS = new Set(["app_info", "app_state"]);
+const TAB_FREE_TOOLS = new Set(["app_info", "app_state", "search_icons"]);
 
 /**
  * 所有文档类工具的第一个参数：目标标签 id。

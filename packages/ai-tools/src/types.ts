@@ -80,6 +80,29 @@ export interface DocumentHost {
     x?: number;
     y?: number;
   }): Promise<SvgImportResult>;
+  /**
+   * 搜索内置图标库（Lucide）。命令与面板共用同一份目录；宿主不提供时工具报错。
+   */
+  searchIcons?(request: {
+    query: string;
+    limit: number;
+    category?: string;
+  }): Promise<{ library: string; total: number; icons: { name: string; tags: string[] }[] }>;
+  /**
+   * 插入一个内置图标：宿主负责生成 frame + 描边路径，一次调用一个撤销步。
+   * 不认识的图标名返回 unknown-icon，由工具层给可执行提示。
+   */
+  insertIcon?(request: {
+    name: string;
+    size: number;
+    pageId: NodeId;
+    parentId?: NodeId;
+    x?: number;
+    y?: number;
+  }): Promise<
+    | { ok: true; frameId: NodeId; width: number; height: number }
+    | { ok: false; reason: "unknown-icon" }
+  >;
 }
 
 /** SVG 整份导入失败的原因：宿主原样交回，文案由工具层决定。 */

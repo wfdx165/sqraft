@@ -14,6 +14,8 @@ import { assertKnownArgs } from "./validate-args";
 import type { DocumentHost, ExecutorOptions, ScreenshotRegion, ToolContext, ToolExecutor } from "./types";
 
 export { tools, requiresTabId } from "./tools";
+export { ICON_CATEGORY_IDS } from "./icon-categories";
+export type { IconCategoryId } from "./icon-categories";
 export type { ToolDefinition };
 export { MUTATING_TOOLS } from "./handlers";
 export { assertEffectTokens, assertNumberToken, assertToken } from "./args";

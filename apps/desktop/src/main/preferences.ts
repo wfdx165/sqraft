@@ -41,6 +41,8 @@ export interface UpdatePreferences {
   readySince?: number;
   /** 已经提醒过的版本：同一版本只提醒一次 */
   remindedVersion?: string;
+  /** 用户手动关闭过更新横幅的版本：同一版本不再提示，出现更新版本时重新提示 */
+  bannerDismissedVersion?: string;
   /** 上次安装失败的版本：自动检查不再反复重下同一个坏包（手动检查仍放行） */
   failedVersion?: string;
   /** 自动下载开关：缺省 = true；关闭后只提示新版本，由用户手动下载 */
@@ -159,6 +161,9 @@ function sanitizeUpdate(value: unknown): UpdatePreferences | undefined {
   if (typeof raw.readyVersion === "string" && raw.readyVersion) next.readyVersion = raw.readyVersion;
   if (typeof raw.readySince === "number" && Number.isFinite(raw.readySince)) next.readySince = raw.readySince;
   if (typeof raw.remindedVersion === "string" && raw.remindedVersion) next.remindedVersion = raw.remindedVersion;
+  if (typeof raw.bannerDismissedVersion === "string" && raw.bannerDismissedVersion) {
+    next.bannerDismissedVersion = raw.bannerDismissedVersion;
+  }
   if (typeof raw.failedVersion === "string" && raw.failedVersion) next.failedVersion = raw.failedVersion;
   if (typeof raw.autoDownload === "boolean") next.autoDownload = raw.autoDownload;
   return Object.keys(next).length > 0 ? next : undefined;

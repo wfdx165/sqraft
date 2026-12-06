@@ -192,9 +192,9 @@ interface RenderBackend {
 
 - **顶部模块（`TopBar.vue`，34px，固定）**：Home 标签 + 文档标签 + `＋`，右端是保存状态胶囊（点击保存）、更新胶囊、面板开关、演示与 `⋯` 菜单。标签显示脏点与外部改动点，中键关闭、可拖拽排序、溢出横向滚动；`⌘W` 关当前标签（Home 上等于关窗）、`⌘⇧T` 恢复最近关闭、`⌘1..9` 按顺序激活（Home 算第 1 个）。上限 10 个文档标签，超出只弹 toast。文件级动作（新建 / 打开 / 另存为 / 导出）全在 `⋯` 与 `⌘K`。MCP 连接状态与 agent 清单仍是画布上方的浮动胶囊（带浮层，塞不进 34px）。细节见内部规格「多标签工作台」（`docs/specs/multi-tab.md`）。
 - **工具竖条（`ToolRail.vue`）**：40px 浮动玻璃条，贴在左栏右侧 12px，自上而下是拖动 / 编辑模式与八个绘图工具；左栏收起时跟着左移。原来的顶部浮动工具栏胶囊与溢出收纳（`fitBar` / `hiddenGroups`）已移除。
-- **左右面板可收起**：左栏（页面 / 组件 / 设计系统）与右侧检查器仍是浮动玻璃卡，边缘 6px 热区拖宽（左 220–480、右 200–420，默认 300 / 276）。宽度存 `localStorage` 的 `sqraft.panels.v1`，收起状态不跨启动。
+- **左右面板可收起**：左栏（页面 / 组件 / 设计系统 / 图标）与右侧检查器仍是浮动玻璃卡，边缘 6px 热区拖宽（左 220–480、右 200–420，默认 300 / 276）。宽度存 `localStorage` 的 `sqraft.panels.v1`，收起状态不跨启动。
 - **面板开关**（ADR-0041、内部规格「面板开关」`docs/specs/panel-toggle.md`）：顶栏「已保存」与「演示」之间的图标按钮、`⌘\` 与视图菜单同一个动作——收起 / 展开双侧面板；收起时按钮强调色 + 浅底，无文档时禁用。窗口级、不按标签记、不跨启动；`Esc` 不管布局，演示也不改动它。
-- **左栏 tab**（`页面 | 组件 | 设计系统`）与右栏 tab（设计 / 原型）**按标签记忆**，随会话切换还原，不写盘。
+- **左栏 tab**（`页面 | 组件 | 设计系统 | 图标`）与右栏 tab（设计 / 原型）**按标签记忆**，随会话切换还原，不写盘。
 - **画布视口按标签记忆**：每标签记 `x / y / zoom`，首次激活走"切页即适配"，之后原样还原。始终只有一块 `CanvasView`，切标签重绑 `docStore` 并恢复视图。
 - **图层树**：所有有子元素的容器（画板 / 分组 / 组件 / 实例 / 插槽）都可折叠——单击整行 = 选中 + 切换折叠（`⇧` 多选只选中不切换），行首小三角展开时朝下、折叠时朝右；默认实例折叠、其它容器展开，状态存在 `ui.expandedLayers`（纯 UI，不进文档/撤销/磁盘），折叠不改变选区与画布选中框。
 - **页面面板**：页面列表可搜索（忽略大小写子串 + 命中片段高亮 + 「命中 / 总数」徽标），过滤不改变手风琴与展开状态；`⌘F` 从任意位置切到页面 tab 并聚焦搜索框（全局动作，已在框内则全选）。点页面行 = 切页 + 适配该页（再点当前页也会重新适配）；行首小三角单独控制该页图层的展开/折叠。同一个搜索框也过滤**当前展开页**的图层树：输入非空时忽略折叠、列出命中项及其祖先路径，`Enter` 选中第一个、`Esc` 清空；不跨页搜索。
@@ -230,6 +230,7 @@ interface RenderBackend {
 
 - **主组件**是文档根节点上的 `component` 节点（与页面平级，不属于任何页面；详见 ADR-0025），持有 `propertyDefs`（文本、布尔、实例替换三种属性）；组件里只能放实例，不能放组件。画布上先画页面、后画母版，母版永远浮在页面之上；新建母版排到「页面整体包围盒下方 + 间距」的组件区，从左往右一行；缩放到全部时组件区一起取景。绘制哪些根节点由 `rootDrawPlan` 决定：画布渲染画全部，**页面导出只取该页并跳过母版**（母版压在页面上也不会进 PNG）。
 - **组件面板**平铺列出全文档母版（不按页面分组）：单击 = 选中母版并飞行定位（不产实例），双击或行尾「+」= 在活动页插入实例（视口中心不落在活动页上时夹回页面内）；左栏页面树只有页面。
+- **图标面板**（`IconPanel.vue`，ADR-0051）：内置 Lucide（ISC，2177 个，24×24 线性），目录是仓库里的生成产物、按需加载。搜索匹配英文名 / Lucide 标签 / 约 190 个高频中文别名，另可按 13 个分类浏览与"最近使用"（本机 `localStorage`）。插入结构是 `icon/<name>` 的 frame + 一条描边 path：核心规定 `vector` 节点的框恒等于几何包围盒，frame 负责 24 网格，path 负责图形；点图形选中的是 path（直接改色），点空白选中的是 frame。点击插入到选中容器或视口中心，拖拽落在松手处；尺寸档 16/20/24/32/48（默认 24），描边 2，颜色默认字面量 `#111827`（可换 Token，严格 Token 模式不约束图标插入，与 `import_svg` 一致）。右键图标「替换图标…」原地换几何，位置 / 尺寸 / 颜色不变。
 - **实例**是物化子树：实例根带 `componentId / mainId / propValues / overrides`，子孙都是真实节点并带 `mainId`；子孙 id 由「实例 id + 母版节点身份键」确定性派生。实例可跨页引用。
 - **同步**：母版结构、样式、尺寸、名称变化后，按组件依赖拓扑序重建所有实例；嵌套组件先于外层；母版与实例同属一个撤销条目。展开是纯函数，不读时间/随机，不在执行期生成新 id。
 - **字段级覆盖**：编辑实例内部字段时，命令层按 `mainId` 逐字段比对母版，写入/清除 `NodeOverride`；`style` 可只覆盖子字段。实例根的尺寸与名称可覆盖，位置与可见性属于实例自身；自动布局容器内的几何覆盖不生效。
@@ -314,7 +315,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 
 **操作日志**：会话创建、`tools/list`、每次 `tools/call` 的耗时与错误都以 `[mcp]` 单行写终端（info/warn → stdout，error → stderr）并追加到 `app.getPath("logs")/sqraft.log`（macOS `~/Library/Logs/Sqraft/`），不经 `console`。同一份日志还有两种来源：主进程事件标 `[app]`（生命周期、文件类 IPC、对话框），渲染层上报标 `[renderer]`（快捷键分发、保存链路、未捕获错误）——渲染层拿不到文件系统，只经 `app:log` 白名单通道发"事件 + 字段"。参数只记摘要——长字符串截断、`data:image` 折叠成类型与体积，规则单点在 `src/main/mcp/log.ts`；落盘与轮转（10MB × 10 个文件）在 `src/main/log-file.ts`，写失败静默降级为仅终端。身份来自客户端 `initialize` 的 `clientInfo`（如 `c1 claude-code/2.1`）。排障用的端口与进程信息写在 `userData/mcp.json`（0600），那不是客户端发现机制。帮助菜单的「打开日志目录」直接定位到日志。
 
-工具清单（v1）。除 `app_info` / `app_state` 外，下表每个工具都要求 `tabId`（见上一条），参数按各自的 `input_schema` 校验：
+工具清单（v1）。除 `app_info` / `app_state` / `search_icons` 外，下表每个工具都要求 `tabId`（见上一条），参数按各自的 `input_schema` 校验：
 
 | 工具 | 读/写 | 说明 |
 |---|---|---|
@@ -339,6 +340,8 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 | `inspect_layout` | 读 | 世界坐标、绝对定位、自动布局与 hug/fill 数据；同响应附 `diagnostics`（与写工具同一套规则） |
 | `export_as` | 读 | 页面或选区导出成数据：`format:"png"` 给 data URL（`scale` 1/2/4），`format:"svg"` 给源码；选区透明底，页面导出只画该页、不含根级母版；背景模糊与 angular/diamond 渐变节点会被栅格化并列进 `rasterized` |
 | `import_svg` | 写 | SVG 源码（≤5MB）导入成可编辑节点，包在一个 frame 里、一个撤销步；支持形状/路径/文本/本地 use/纯色与线性径向渐变；不支持的特性按元素栅格化并以图片节点落回原位，清单进 `rasterized` |
+| `search_icons` | 读 | 在 2177 个内置 Lucide 图标里搜索（英文名 / 标签 / 中文别名，可带分类与 limit）；不要求 `tabId`。返回名字与少量标签，插入用 `insert_icon` |
+| `insert_icon` | 写 | 按名字插入图标：`icon/<name>` 的 frame + 描边 path，可给 `pageId` / `parentId` / `size` / `x` / `y`；不认识的图标名返回先搜索的提示。一次调用一个撤销步 |
 | `screenshot` | 读 | 离屏重绘文档为 PNG（不含编辑器叠加层）；可选 `region` 只截文档坐标下的某块。`format="text"` 给纯文本替代视图：区域内节点的世界坐标、解析后的填充/描边颜色、文字与诊断（最多 200 个） |
 | `app_state` | 读 | 工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部标签与上限。文档类工具的 `tabId` 从这里取；与活动标签不一致的调用直接报错。agent 不能切标签、开文档、关标签；活动标签是 Home 时，文档类工具（含 `screenshot`、`export_as`）返回错误并列出已打开的标签名（ADR-0041） |
 
@@ -390,7 +393,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 - **出网**（ADR-0050）：主进程的外网请求只有两条实现路径——`main/net/client.ts`（`net.request`，Chromium 栈，跟随系统代理 / `setProxy`）与 `main/image-cache.ts`（同样是 `net.request`，带逐跳主机校验）。主进程全局 `fetch` 是 Node/undici，**不经过任何代理设置**，0.1.3 起更新器已从 `fetch` 迁走；新增出网点不要再用全局 `fetch`。代理是 `session.defaultSession.setProxy()` 的一处配置（设置 → 网络：跟随系统 / 直连 / 手动 http·https·socks5，环境变量仅作最低优先级），改设置立即生效（代理规则变化会断开在途请求，只改凭据 / 绕过列表不打断）、绝不自动回退；密码用 `safeStorage` 加密后存 `preferences.json` 的 `network` 段，`login` 事件只应答配置里的那台代理；系统代理由 `net/system-proxy.ts` 只读探测（Windows WinINET 注册表 / macOS `scutil --proxy`），仅用于界面展示。
 - **菜单与快捷键**：系统级动作走菜单 role；文档编辑类动作仍由渲染层注册表独占，菜单点击只发送同一个动作 id（ADR-0011 的桌面补充）。
 - **MCP**：主进程协议层 + 本机 Streamable HTTP（`127.0.0.1:<port>`），详见 ADR-0026 与 §12。
-- **更新**（ADR-0029 / ADR-0033 / ADR-0049）：主进程负责检查（`releases/latest/download/latest.json`）：启动后 5 秒尝试查一次（受同一个 4 小时闸门约束，距上次成功不足 4 小时会跳过），运行期每 4 小时轮询、系统唤醒后补查，两次自动检查之间至少隔 4 小时（`CHECK_MIN_INTERVAL_MS`，`lastCheckAt` 只在成功检查后写）；就绪后轮询停链，手动「帮助 → 检查更新…」不受限制。设置里可关闭自动下载（`update.autoDownload`，关闭后只提示、走 `available`）；自动下载会等窗口失焦再开始（最多 30 分钟，期间状态为 `waiting`），7 天提醒同样等失焦再弹。macOS 会按 `process.arch` 下载对应架构的 zip（arm64 / x64）并校验 sha256、退出时用 detached 脚本替换 `.app`；备份 + 启动标记（60 秒）构成回滚：新版本没跑起来就换回旧包。Windows **只提示**：版本更新时状态置为 `available`，界面给「前往下载」打开 Releases 页面，不下载、不安装。清单可选 `minOS`（如 `"12.0"`）：0.1.2 起在可安装平台比较当前 macOS 版本，低于它或读不到系统版本时状态为 `incompatible`、不下载，界面提示并要求升级系统；此时「前往下载」打开 Releases 列表而不是 `/latest`（ADR-0049）。渲染层只显示状态、触发重启或打开下载页，不碰文件系统。只承诺 macOS arm64 / x64 的同架构就地更新；清单里没有当前架构的包时退化为「只提示、手动下载」（macOS 包自 2026-11 起用 Developer ID 签名并通过 Apple 公证，见 ADR-0034；替换脚本落位前校验新包签名与 Team）；只读位置（dmg 挂载点）提前拒绝。
+- **更新**（ADR-0029 / ADR-0033 / ADR-0049）：主进程负责检查（`releases/latest/download/latest.json`）：启动后 5 秒尝试查一次（受同一个 4 小时闸门约束，距上次成功不足 4 小时会跳过），运行期每 4 小时轮询、系统唤醒后补查，两次自动检查之间至少隔 4 小时（`CHECK_MIN_INTERVAL_MS`，`lastCheckAt` 只在成功检查后写）；就绪后轮询停链，手动「帮助 → 检查更新…」不受限制。设置里可关闭自动下载（`update.autoDownload`，关闭后只提示、走 `available`）；自动下载会等窗口失焦再开始（最多 30 分钟，期间状态为 `waiting`），7 天提醒同样等失焦再弹。macOS 会按 `process.arch` 下载对应架构的 zip（arm64 / x64）并校验 sha256、退出时用 detached 脚本替换 `.app`；备份 + 启动标记（60 秒）构成回滚：新版本没跑起来就换回旧包。Windows **只提示**：版本更新时状态置为 `available`，界面给「前往下载」打开 Releases 页面，不下载、不安装。清单可选 `minOS`（如 `"12.0"`）：0.1.2 起在可安装平台比较当前 macOS 版本，低于它或读不到系统版本时状态为 `incompatible`、不下载，界面提示并要求升级系统；此时「前往下载」打开 Releases 列表而不是 `/latest`（ADR-0049）。渲染层只显示状态、触发重启或打开下载页，不碰文件系统；`ready` / `available` / `incompatible` 时在顶栏下方显示非模态更新横幅（下载中不提示），关闭按版本记住（`update.bannerDismissedVersion`），工具栏胶囊保留。只承诺 macOS arm64 / x64 的同架构就地更新；清单里没有当前架构的包时退化为「只提示、手动下载」（macOS 包自 2026-11 起用 Developer ID 签名并通过 Apple 公证，见 ADR-0034；替换脚本落位前校验新包签名与 Team）；只读位置（dmg 挂载点）提前拒绝。
 - **打包**（ADR-0033）：electron-builder，`appId com.yjsoft.sqraft`；asar 打包，没有需要放到 asar 外的可执行文件。macOS 出 arm64 与 x64 各一套 dmg + zip（zip 供自动更新，命名为 `Sqraft-<version>-macos-<arch>.dmg|zip`）；Windows 出 x64 的 NSIS 安装器（`Sqraft-<version>-windows-x64-setup.exe`，per-user、可改目录、四语安装器、关联 `.sqraft`、卸载保留用户数据）。Windows 包必须在 Windows 机器上构建（`pnpm dist` 按宿主平台出包，不交叉构建），`release/` 是上传前的唯一产物收件箱。`verify-pack` 同时支持 `.app` 与 `win-unpacked` 两种布局。Electron 运行时由 electron-builder 自己按架构下载（ADR-0046 删掉了 `electronDist` 复用），源固定为 `electronDownload.mirror` 的 npmmirror——默认的 github.com 在国内不可达，首次出包会卡在下载阶段。
 - **构建期防护**（ADR-0030）：三个入口都 esbuild 压缩、不生成 sourcemap；`dependencies` 必须为空（渲染层与主进程的依赖全在构建期 bundle 进去，成品不含 `node_modules`）；`afterPack` 翻转 Electron fuse（禁 `RunAsNode` / `NODE_OPTIONS` / 调试参数，只允许从 asar 加载）。`scripts/verify-pack.mjs` 在发版链路里断言以上全部成立，不成立就中止。`.sqraft` 仍是明文 zip。
 - **版本与标识**：版本号唯一真源是 `apps/desktop/package.json`（手动修改；`pnpm release` 只读、不接受版本参数）；发版的硬门槛是 `docs/releases/vX.md` 存在且非空，脚本不检查本地分支、工作区或 tag，`latest.json` 也不记录 commit；`appId` 沿用 `com.yjsoft.sqraft`——0.0.2 起已对外使用，改名会让已装用户被 macOS 当成另一个应用，因此保持不变。

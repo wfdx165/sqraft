@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch, watchEffect, computed } from "v
 import TopBar from "./components/TopBar.vue";
 import ToolRail from "./components/ToolRail.vue";
 import PagesPanel from "./components/PagesPanel.vue";
+import IconPanel from "./components/IconPanel.vue";
 import InspectorPanel from "./components/InspectorPanel.vue";
 import CanvasView from "./components/CanvasView.vue";
 import DesignSystemPanel from "./components/DesignSystemPanel.vue";
@@ -10,6 +11,7 @@ import ComponentsPanel from "./components/ComponentsPanel.vue";
 import WelcomeView from "./components/WelcomeView.vue";
 import ConnectionStatus from "./components/ConnectionStatus.vue";
 import ExternalChangeBanner from "./components/ExternalChangeBanner.vue";
+import UpdateBanner from "./components/UpdateBanner.vue";
 import AboutPanel from "./components/AboutPanel.vue";
 import SettingsHost from "./components/SettingsHost.vue";
 import ExportMatrixDialog from "./components/ExportMatrixDialog.vue";
@@ -238,14 +240,16 @@ watchEffect(() => {
         <ToolRail />
         <aside v-show="panelsShown" class="float left glass rise-in" :style="{ width: `${panelWidths.left}px`, animationDelay: '40ms' }">
           <div class="tabs">
-            <button :class="{ on: ui.tab === 'pages' }" @click="ui.tab = 'pages'">{{ t("panel.pages") }}</button>
-            <button :class="{ on: ui.tab === 'components' }" @click="ui.tab = 'components'">{{ t("panel.components") }}</button>
-            <button :class="{ on: ui.tab === 'tokens' }" @click="ui.tab = 'tokens'">{{ t("panel.designSystem") }}</button>
+            <button :class="{ on: ui.tab === 'pages' }" @click="ui.tab = 'pages'"><span>{{ t("panel.pages") }}</span></button>
+            <button :class="{ on: ui.tab === 'components' }" @click="ui.tab = 'components'"><span>{{ t("panel.components") }}</span></button>
+            <button :class="{ on: ui.tab === 'tokens' }" @click="ui.tab = 'tokens'"><span>{{ t("panel.designSystem") }}</span></button>
+            <button :class="{ on: ui.tab === 'icons' }" @click="ui.tab = 'icons'"><span>{{ t("panel.icons") }}</span></button>
           </div>
           <div class="tab-body">
             <PagesPanel v-show="ui.tab === 'pages'" />
             <ComponentsPanel v-show="ui.tab === 'components'" />
             <DesignSystemPanel v-show="ui.tab === 'tokens'" />
+            <IconPanel v-show="ui.tab === 'icons'" />
           </div>
         </aside>
         <div
@@ -266,7 +270,11 @@ watchEffect(() => {
       </template>
       <WelcomeView v-else @open-mcp-setup="openSettings('mcp')" />
       <ConnectionStatus v-if="ui.docOpen" />
-      <ExternalChangeBanner v-if="ui.docOpen" />
+      <!-- 顶部提示栈：更新横幅与外部改动横幅上下排开，不互相遮挡 -->
+      <div class="notices" :class="{ 'over-canvas': ui.docOpen }">
+        <UpdateBanner />
+        <ExternalChangeBanner v-if="ui.docOpen" />
+      </div>
     </div>
     <Presenter v-if="ui.docOpen && ui.presenter" />
 
@@ -306,6 +314,32 @@ watchEffect(() => {
   inset: 34px 0 0 0;
 }
 
+/* 顶部提示栈：只截获子元素上的点击，空白处仍可操作画布 */
+.notices {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  right: 0;
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px;
+  pointer-events: none;
+}
+
+.notices > * {
+  pointer-events: auto;
+}
+
+/* 文档打开时收在左右面板之间：窄窗口也不压住面板 tab；面板收起时变量为 0，自动回到全宽 */
+.notices.over-canvas {
+  left: var(--left-w);
+  right: var(--right-w);
+  padding: 0 12px;
+}
+
 .left {
   top: 14px;
   bottom: 14px;
@@ -343,6 +377,7 @@ watchEffect(() => {
 
 .tabs button {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -351,14 +386,22 @@ watchEffect(() => {
   background: transparent;
   color: var(--text-dim);
   border-radius: var(--radius-pill);
-  padding: 4px 8px;
+  padding: 4px 6px;
   font-size: 11.5px;
   font-family: inherit;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition:
     background var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease);
+}
+
+.tabs button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tabs button:hover {

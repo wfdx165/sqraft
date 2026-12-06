@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requiresTabId, toMCPManifest, tools } from "../src";
+import { ICON_CATEGORY_IDS, requiresTabId, toMCPManifest, tools } from "../src";
 
 /**
  * 工具清单的 `tabId` 契约。
@@ -8,10 +8,10 @@ import { requiresTabId, toMCPManifest, tools } from "../src";
  * 这里锁住"哪些工具带、排在哪个位置"，防止新增工具或改白名单时静默漏掉。
  */
 
-const TAB_FREE = new Set(["app_info", "app_state"]);
+const TAB_FREE = new Set(["app_info", "app_state", "search_icons"]);
 
 describe("工具清单的目标标签契约", () => {
-  it("除 app_info / app_state 外，每个工具都有 tabId 且排在 required 首位", () => {
+  it("除 app_info / app_state / search_icons 外，每个工具都有 tabId 且排在 required 首位", () => {
     for (const tool of tools) {
       const schema = tool.input_schema as { properties?: Record<string, unknown>; required?: string[] };
       if (TAB_FREE.has(tool.name)) {
@@ -31,6 +31,13 @@ describe("工具清单的目标标签契约", () => {
     const schema = create!.inputSchema as { properties?: Record<string, unknown>; required?: string[] };
     expect(schema.properties?.tabId).toBeDefined();
     expect(schema.required?.[0]).toBe("tabId");
+  });
+
+  it("search_icons 的分类枚举来自共享清单", () => {
+    const tool = tools.find((item) => item.name === "search_icons");
+    expect(tool).toBeDefined();
+    const schema = tool!.input_schema as { properties?: Record<string, { enum?: string[] }> };
+    expect(schema.properties?.category?.enum).toEqual([...ICON_CATEGORY_IDS]);
   });
 
   it("requiresTabId 只对文档类工具为真，未知工具为假", () => {

@@ -19,7 +19,7 @@ import {
 } from "@sqraft/core";
 
 export type ToolKind = "select" | "frame" | "rect" | "ellipse" | "triangle" | "line" | "path" | "text";
-export type PanelTab = "pages" | "tokens" | "components";
+export type PanelTab = "pages" | "tokens" | "components" | "icons";
 /** 画布模式：pan = 浏览/平移，edit = 编辑活动页 */
 export type EditorMode = "pan" | "edit";
 export type InspectorTab = "design" | "prototype";

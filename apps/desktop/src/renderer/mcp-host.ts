@@ -37,6 +37,11 @@ import { putFont } from "./fonts";
 import { renderPngAsync, type ExportRequest } from "./canvas/export-image";
 import { renderSvgAsync } from "./canvas/svg-export";
 import { insertSvgFrame } from "./canvas/svg-insert";
+import { loadIconCatalog } from "./icon-library/catalog";
+import { categoriesOf, type IconCategory } from "./icon-library/categories";
+import { applyIconAt } from "./icon-library/insert";
+import { searchIcons as searchIconCatalog } from "./icon-library/search";
+import { instanceAncestorOf } from "./icon-library/target";
 import { t } from "./i18n";
 import { agentErrorText } from "./errors";
 import { AGENT_TEXT } from "../shared/agent-text";
@@ -390,6 +395,41 @@ export function installMcpHost(): void {
         // MIME 以实际内容为准（magic bytes），不信任 agent 传的值
         void mimeType;
         return { assetId: asset.id, width: asset.width, height: asset.height };
+      },
+      searchIcons: async (request) => {
+        const catalog = await loadIconCatalog();
+        let list = searchIconCatalog(catalog.icons, request.query, { limit: 5000 });
+        if (request.category) {
+          const category = request.category as IconCategory;
+          list = list.filter((entry) => categoriesOf(entry.name, entry.tags).includes(category));
+        }
+        return {
+          library: catalog.source,
+          total: list.length,
+          icons: list.slice(0, request.limit).map((entry) => ({ name: entry.name, tags: entry.tags })),
+        };
+      },
+      insertIcon: async (request) => {
+        const catalog = await loadIconCatalog();
+        const entry = catalog.icons.find((icon) => icon.name === request.name);
+        if (!entry) return { ok: false, reason: "unknown-icon" };
+        const parentId = request.parentId ?? request.pageId;
+        const parent = session.store.doc.nodes[parentId];
+        if (!parent) throw new Error(`parent not found: ${parentId}`);
+        if (parent.type !== "page" && parent.type !== "frame" && parent.type !== "component") {
+          throw new Error(`parent ${parentId} is a ${parent.type}; icons can only go into a page, frame or component`);
+        }
+        if (instanceAncestorOf(session.store.doc, parentId)) {
+          throw new Error(
+            "icons cannot be inserted inside a component instance; edit the main component or use a slot",
+          );
+        }
+        const size = request.size;
+        // 自动布局接管位置；否则默认居中到父容器
+        const x = request.x ?? (parent.layout ? 0 : Math.round((parent.width - size) / 2));
+        const y = request.y ?? (parent.layout ? 0 : Math.round((parent.height - size) / 2));
+        const frameId = applyIconAt(session.store, entry, size, parentId, x, y);
+        return { ok: true, frameId, width: size, height: size };
       },
       importSvg: async (request) => {
         try {

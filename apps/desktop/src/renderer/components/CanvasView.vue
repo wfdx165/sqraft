@@ -38,6 +38,8 @@ import {
   viewportCenterWorld,
   type ImageInsertDeps,
 } from "../canvas/image-actions";
+import { dropIcon } from "../icon-library/insert";
+import { iconPanelUi } from "../icon-library/icon-panel";
 import { abortCropDrag, applyCropDrag, beginCropDrag, endCropDrag } from "../canvas/crop-drag";
 import { pasteNodesFromClipboard, type PasteDeps } from "../canvas/node-clipboard";
 import { paintCropOverlay } from "../canvas/crop-overlay";
@@ -1283,7 +1285,14 @@ const pasteDeps: PasteDeps = {
   containerAt: (x, y) => containerAt(x, y),
 };
 
-const onCanvasDrop = (e: DragEvent) => dropImages(e, imageDeps, canvasRef.value);
+const onCanvasDrop = (e: DragEvent) => {
+  // 分流必须同步：drop 的默认行为（打开文件）等不到 await 之后
+  if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("application/x-sqraft-icon")) {
+    void dropIcon(e, imageDeps, canvasRef.value, iconPanelUi.size);
+    return;
+  }
+  dropImages(e, imageDeps, canvasRef.value);
+};
 const onImagePicked = (e: Event) => readPickedFiles(e, imageDeps);
 
 /* ---------------- 图片裁切 ---------------- */

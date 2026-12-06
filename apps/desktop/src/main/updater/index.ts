@@ -56,6 +56,7 @@ let state: UpdateState = {
   readyAt: null,
   supported: false,
   autoDownload: true,
+  dismissedVersion: null,
   proxyHint: false,
 };
 
@@ -417,7 +418,8 @@ export async function initUpdater(): Promise<void> {
   });
   const currentVersion = app.getVersion();
   const autoDownload = updatePreferences().autoDownload ?? true;
-  state = { ...state, autoDownload };
+  const dismissedVersion = updatePreferences().bannerDismissedVersion ?? null;
+  state = { ...state, autoDownload, dismissedVersion };
   if (support.mode === "none") {
     state = {
       ...state,
@@ -454,7 +456,7 @@ export async function initUpdater(): Promise<void> {
   });
   state = reconciled.state;
   // reconcile 会重建整个状态对象：把与安装无关的偏好补回去
-  state = { ...state, autoDownload };
+  state = { ...state, autoDownload, dismissedVersion };
   if (reconciled.message) {
     state = { ...state, message: t(reconciled.message.key, reconciled.message.params) };
   }
@@ -543,6 +545,21 @@ export async function openDownloadPage(): Promise<boolean> {
   }
 }
 
+/**
+ * 关闭更新横幅：按版本记住，同一版本以后启动不再出现。
+ *
+ * 只认当前 `latestVersion`：界面晚到一步（版本已经又更新）时不写偏好，
+ * 免得把用户没看过的新横幅一起关掉。
+ */
+export async function dismissUpdateBanner(version: string): Promise<UpdateState> {
+  if (!version || version !== state.latestVersion) return state;
+  await patchUpdatePreferences({ bannerDismissedVersion: version }).catch((error: unknown) => {
+    logApp("warn", "update: banner dismiss persist failed", { error: messageOf(error) });
+  });
+  logApp("info", "update: banner dismissed", { version });
+  return publish({ dismissedVersion: version });
+}
+
 /** 自动下载开关：写偏好并立刻反映到状态（下次检查生效；不会中断已开始的下载）。 */
 export async function setAutoDownload(enabled: boolean): Promise<UpdateState> {
   await patchUpdatePreferences({ autoDownload: enabled }).catch((error: unknown) => {
@@ -562,6 +579,9 @@ export function registerUpdateChannels(): void {
   });
   ipcMain.handle(CHANNELS.updateDownload, () => openDownloadPage());
   ipcMain.handle(CHANNELS.updateSetAutoDownload, (_event, enabled: unknown) => setAutoDownload(enabled === true));
+  ipcMain.handle(CHANNELS.updateDismiss, (_event, version: unknown) =>
+    dismissUpdateBanner(typeof version === "string" ? version : ""),
+  );
 }
 
 function messageOf(error: unknown): string {
