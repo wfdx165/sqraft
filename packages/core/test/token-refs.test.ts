@@ -12,8 +12,8 @@ function detachCommands(store: DocStore, path: string): Command[] {
 
 function storeWithRefs() {
   const store = new DocStore(createDocWithPage());
-  store.doc.tokens["color/primary"] = { type: "color", value: "#3366ff" };
-  store.doc.tokens["color/muted"] = { type: "color", value: "#808080" };
+  store.doc.tokens["color/primary"] = { type: "color", values: { light: "#3366ff"  } };
+  store.doc.tokens["color/muted"] = { type: "color", values: { light: "#808080"  } };
   const pageId = store.doc.rootIds[0];
 
   const bound = createNode("rect", {
@@ -73,7 +73,39 @@ describe("删除 Token 前冻结引用", () => {
     expect(style.effects?.[0]).toMatchObject({ color: { value: "#3366ff" } });
     expect(resolvePaint(store.doc, style.fill)).toBe(before);
     // Token 本身此时还在：删除由调用方在同一条事务里补
-    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
+  });
+
+  it("渐变 Token 只在深色列引用时，浅色列保持原对象（不跟着改写）", () => {
+    const store = new DocStore(createDocWithPage());
+    store.doc.tokens["color/base"] = { type: "color", values: { light: "#111111", dark: "#eeeeee" } };
+    const lightGradient = {
+      type: "linear" as const,
+      from: { x: 0, y: 0.5 },
+      to: { x: 1, y: 0.5 },
+      stops: [
+        { offset: 0, color: { token: "color/other" } },
+        { offset: 1, color: { value: "#ffffff" } },
+      ],
+    };
+    const darkGradient = {
+      ...lightGradient,
+      stops: [
+        { offset: 0, color: { token: "color/base" } },
+        { offset: 1, color: { value: "#000000" } },
+      ],
+    };
+    store.doc.tokens["color/other"] = { type: "color", values: { light: "#222222" } };
+    store.doc.tokens["gradient/hero"] = { type: "gradient", values: { light: lightGradient, dark: darkGradient } };
+
+    const plan = planTokenDelete(store.doc, "color/base", true);
+    expect(plan.status).toBe("ready");
+    const define = plan.status === "ready" ? plan.commands.find((cmd) => cmd.type === "token.define") : undefined;
+    expect(define).toBeTruthy();
+    const values = (define as Extract<Command, { type: "token.define" }>).params;
+    // 深色列被冻结成字面量；浅色列原样带过去（引用没动，对象也不该被克隆改写）
+    expect(values.darkValue).toMatchObject({ stops: [{ color: { value: "#111111" } }, {}] });
+    expect(values.value).toBe(lightGradient);
   });
 
   it("不碰没引用它的节点", () => {
@@ -103,7 +135,7 @@ describe("删除 Token 前冻结引用", () => {
     expect(resolvePaint(store.doc, store.doc.nodes[bound.id].style.fill)).toBe("#3366ff");
 
     store.undo();
-    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(store.doc.nodes[bound.id].style.fill).toEqual({ token: "color/primary" });
     expect(store.doc.nodes[bound.id].style.effects?.[0]).toMatchObject({ color: { token: "color/primary" } });
   });
@@ -112,8 +144,8 @@ describe("删除 Token 前冻结引用", () => {
 describe("实例覆盖里的引用", () => {
   it("克隆节点是真实节点，覆盖里的引用能被扫描到并冻结干净", async () => {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/a"] = { type: "color", value: "#111111" };
-    store.doc.tokens["color/b"] = { type: "color", value: "#222222" };
+    store.doc.tokens["color/a"] = { type: "color", values: { light: "#111111"  } };
+    store.doc.tokens["color/b"] = { type: "color", values: { light: "#222222"  } };
     const pageId = store.doc.rootIds[0];
 
     // 主组件 + 引用 color/a 的子节点
@@ -157,8 +189,8 @@ describe("改名同步实例覆盖", () => {
   /** 组件（子节点 fill=color/a）+ N 个实例，每个实例把克隆的 fill 覆盖成 color/b。 */
   function withInstances(count: number) {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/a"] = { type: "color", value: "#111111" };
-    store.doc.tokens["color/b"] = { type: "color", value: "#222222" };
+    store.doc.tokens["color/a"] = { type: "color", values: { light: "#111111"  } };
+    store.doc.tokens["color/b"] = { type: "color", values: { light: "#222222"  } };
     const pageId = store.doc.rootIds[0];
 
     const component = createNode("component", { name: "Card", x: 2000, y: 0 });
@@ -244,8 +276,8 @@ describe("改名同步实例覆盖", () => {
 
   it("实例里再套实例：内层实例的覆盖表也会被同步", () => {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/a"] = { type: "color", value: "#111111" };
-    store.doc.tokens["color/b"] = { type: "color", value: "#222222" };
+    store.doc.tokens["color/a"] = { type: "color", values: { light: "#111111"  } };
+    store.doc.tokens["color/b"] = { type: "color", values: { light: "#222222"  } };
     const pageId = store.doc.rootIds[0];
 
     // 组件 A：一个引用 color/a 的矩形
@@ -311,7 +343,7 @@ describe("删除计划", () => {
 
   it("不能 detach 时也给出命令：冻结各引用节点，最后一条是 token.delete", () => {
     const { store } = storeWithRefs();
-    store.doc.tokens["spacing/md"] = { type: "number", value: 12 };
+    store.doc.tokens["spacing/md"] = { type: "number", values: { light: 12  } };
 
     const referenced = planTokenDelete(store.doc, "color/primary", true);
     expect(referenced.status).toBe("ready");

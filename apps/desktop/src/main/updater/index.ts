@@ -20,18 +20,20 @@ import { patchUpdatePreferences, updatePreferences } from "../recent-state";
 import { isCheckBlocked, nextPollDelay, planForLatest, POLL_INTERVAL_MS, reminderDelay, shouldCheck } from "./decisions";
 import { downloadVerified } from "./download";
 import { installPathsOf, resolveInstallSupport, signingTeamOf, spawnInstallerSync, type InstallSupport } from "./install";
+import { releasePageUrl } from "./links";
 import { t } from "../i18n";
 import { reconcileOnStart } from "./reconcile";
-import { isTrustedUpdateUrl, parseLatest, UpdateManifestError } from "./protocol";
+import { isTrustedUpdateUrl, latestManifestUrl, parseLatest, UpdateManifestError } from "./protocol";
+import { requestBytes } from "../net/client";
+import { classifyNetworkError, errorChainText, networkErrorKey, proxyHintOf } from "../net/config";
+import { proxySource } from "../net/proxy";
 // 发布仓库的唯一真源：`scripts/release.mjs` 读同一份配置，避免脚本和客户端指向不同仓库
 import updateConfig from "../../../update.config.json";
 import type { UpdateAsset } from "./protocol";
 
 export const UPDATE_REPO = updateConfig.repo;
 
-const LATEST_URL = `https://github.com/${UPDATE_REPO}/releases/latest/download/latest.json`;
-/** Windows 没有自替换：只把用户送到发布页手动下载 */
-const DOWNLOAD_PAGE_URL = `https://github.com/${UPDATE_REPO}/releases/latest`;
+const LATEST_URL = latestManifestUrl(UPDATE_REPO);
 /** 启动后延迟检查：不和窗口首帧、MCP 启动抢资源 */
 const CHECK_DELAY_MS = 5_000;
 /** 系统唤醒后补查的延迟：等网络栈与代理恢复，别在刚醒来的瞬间就超时 */
@@ -48,11 +50,14 @@ let state: UpdateState = {
   latestVersion: null,
   notes: null,
   publishedAt: null,
+  minOS: null,
   progress: 0,
   message: null,
   readyAt: null,
   supported: false,
   autoDownload: true,
+  dismissedVersion: null,
+  proxyHint: false,
 };
 
 let support: InstallSupport = { mode: "none", reason: "", appPath: null };
@@ -115,15 +120,17 @@ async function zipPresent(): Promise<boolean> {
 }
 
 async function fetchLatest(): Promise<unknown> {
-  const response = await fetch(LATEST_URL, {
-    redirect: "follow",
+  // 必须走 net 栈（main/net/client.ts）：主进程的全局 fetch 不认系统代理与 setProxy
+  const response = await requestBytes(LATEST_URL, {
+    policy: isTrustedUpdateUrl,
     signal: AbortSignal.timeout(20_000),
     headers: { accept: "application/json" },
+    maxBytes: 1_000_000,
   });
-  if (!response.ok) throw new Error(t("update.checkHttp", { status: response.status }));
-  // 自动跟随之后再看终点：只有 GitHub 自家域名可以承载元数据
-  if (!isTrustedUpdateUrl(response.url)) throw new Error(t("update.untrustedMeta"));
-  return response.json();
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(t("update.checkHttp", { status: response.status }));
+  }
+  return JSON.parse(new TextDecoder().decode(response.bytes));
 }
 
 async function downloadUpdate(version: string, asset: UpdateAsset): Promise<void> {
@@ -181,7 +188,7 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
   const started = Date.now();
   // 轮询对齐用：失败不写 lastCheckAt，但下一次尝试也不能立刻重来
   lastAttemptAt = started;
-  publish({ phase: "checking", message: null, progress: 0 });
+  publish({ phase: "checking", message: null, progress: 0, proxyHint: false });
   try {
     const manifest = parseLatest(await fetchLatest());
     await patchUpdatePreferences({ lastCheckAt: Date.now() }).catch(() => undefined);
@@ -192,6 +199,9 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
       manual,
       installable: support.mode === "install",
       autoDownload: state.autoDownload,
+      arch: process.arch,
+      // 只用于 minOS 判定；Windows 也读同一份清单，但 minOS 不参与那边的“只提示”
+      systemVersion: process.getSystemVersion(),
     });
 
     if (plan.kind === "up-to-date") {
@@ -206,12 +216,30 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
         latestVersion: plan.version,
         notes: plan.notes,
         publishedAt: plan.publishedAt,
+        minOS: null,
       });
     }
 
     if (plan.kind === "skipped-failed") {
       logApp("warn", "update: skipped previously failed version", { version: plan.version, cause });
-      return publish({ phase: "idle", message: null });
+      return publish({ phase: "idle", message: null, minOS: null });
+    }
+
+    // 新版本要求更高的 macOS：不下载，提示用户停在可用版本（ADR-0049）
+    if (plan.kind === "incompatible") {
+      logApp("info", "update: requires newer macOS", {
+        version: plan.version,
+        minOS: plan.minOS,
+        systemVersion: process.getSystemVersion(),
+        cause,
+      });
+      return publish({
+        phase: "incompatible",
+        latestVersion: plan.version,
+        notes: plan.notes,
+        publishedAt: plan.publishedAt,
+        minOS: plan.minOS,
+      });
     }
 
     if (plan.kind === "available") {
@@ -221,6 +249,7 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
         latestVersion: plan.version,
         notes: plan.notes,
         publishedAt: plan.publishedAt,
+        minOS: plan.minOS,
       });
     }
 
@@ -229,7 +258,7 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
       latest: plan.version,
       cause,
     });
-    publish({ latestVersion: plan.version, notes: plan.notes, publishedAt: plan.publishedAt });
+    publish({ latestVersion: plan.version, notes: plan.notes, publishedAt: plan.publishedAt, minOS: plan.minOS });
     // 自动下载等窗口失焦再开始：别在用户正在操作时抢带宽（手动检查直接下）
     if (cause !== "manual") {
       await waitForIdle();
@@ -243,11 +272,23 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
     logApp("info", "update: ready", { version: plan.version, cause, ms: Date.now() - started });
     return state;
   } catch (error) {
-    const message = messageOf(error);
-    logApp(manual ? "warn" : "info", "update: check failed", { cause, error: message, ms: Date.now() - started });
-    // 自动检查失败对用户不可见；手动检查必须给出原因
-    if (manual) return publish({ phase: "error", message });
-    return publish({ phase: "idle", message: null });
+    const detail = messageOf(error);
+    const kind = classifyNetworkError(error);
+    // 手动检查失败要把真实原因留在日志里：fetch / Chromium 的原因几乎都在 cause 链上
+    logApp(manual ? "warn" : "info", "update: check failed", {
+      cause,
+      // UpdateManifestError 的 message 是文案 key，没有 cause 链，按 kind 记成 other
+      kind,
+      error: errorChainText(error),
+      proxySource: proxySource(),
+      ms: Date.now() - started,
+    });
+    // 给用户一句人话再附上原文：`net::ERR_PROXY_CONNECTION_FAILED` 不该直接端到界面上
+    const message =
+      kind === "other" ? detail : t("update.errorDetail", { reason: t(networkErrorKey(kind)), detail });
+    // 自动检查失败对用户不可见；手动检查必须给出原因，并判断要不要提示去改代理
+    if (manual) return publish({ phase: "error", message, proxyHint: proxyHintOf(kind, proxySource()), minOS: null });
+    return publish({ phase: "idle", message: null, minOS: null });
   }
 }
 
@@ -356,6 +397,8 @@ export function installOnQuit(): void {
         appName: basename(support.appPath ?? "Sqraft.app"),
         // 替换前让脚本校验新包签名与 Team（ADR-0034）；旧版本未签名时为空串，脚本跳过
         expectedTeam: support.appPath ? signingTeamOf(support.appPath) : "",
+        // 替换前再校验一次架构：清单标错时不要把起不来的包换上去（ADR-0046）
+        expectedArch: process.arch,
       });
       logApp("info", "update: installer spawned", { version: state.latestVersion });
     } catch (error) {
@@ -375,7 +418,8 @@ export async function initUpdater(): Promise<void> {
   });
   const currentVersion = app.getVersion();
   const autoDownload = updatePreferences().autoDownload ?? true;
-  state = { ...state, autoDownload };
+  const dismissedVersion = updatePreferences().bannerDismissedVersion ?? null;
+  state = { ...state, autoDownload, dismissedVersion };
   if (support.mode === "none") {
     state = {
       ...state,
@@ -412,7 +456,7 @@ export async function initUpdater(): Promise<void> {
   });
   state = reconciled.state;
   // reconcile 会重建整个状态对象：把与安装无关的偏好补回去
-  state = { ...state, autoDownload };
+  state = { ...state, autoDownload, dismissedVersion };
   if (reconciled.message) {
     state = { ...state, message: t(reconciled.message.key, reconciled.message.params) };
   }
@@ -479,16 +523,41 @@ export function scheduleAutoCheck(): void {
   watchResume();
 }
 
-/** Windows：把用户送到发布页；不做下载与安装。打不开系统浏览器时返回 false，由界面提示。 */
+/**
+ * 把用户送到发布页；不做下载与安装。打不开系统浏览器时返回 false，由界面提示。
+ *
+ * - Windows / 关闭自动下载：打开 `/releases/latest`；
+ * - `incompatible`：打开 Releases 列表，因为 latest 正是当前系统装不上的版本。
+ */
 export async function openDownloadPage(): Promise<boolean> {
-  logApp("info", "update: open download page", { version: state.latestVersion ?? undefined });
+  const url = releasePageUrl(UPDATE_REPO, state.phase);
+  logApp("info", "update: open download page", {
+    version: state.latestVersion ?? undefined,
+    phase: state.phase,
+    url,
+  });
   try {
-    await shell.openExternal(DOWNLOAD_PAGE_URL);
+    await shell.openExternal(url);
     return true;
   } catch (error) {
     logApp("warn", "update: open download page failed", { error: messageOf(error) });
     return false;
   }
+}
+
+/**
+ * 关闭更新横幅：按版本记住，同一版本以后启动不再出现。
+ *
+ * 只认当前 `latestVersion`：界面晚到一步（版本已经又更新）时不写偏好，
+ * 免得把用户没看过的新横幅一起关掉。
+ */
+export async function dismissUpdateBanner(version: string): Promise<UpdateState> {
+  if (!version || version !== state.latestVersion) return state;
+  await patchUpdatePreferences({ bannerDismissedVersion: version }).catch((error: unknown) => {
+    logApp("warn", "update: banner dismiss persist failed", { error: messageOf(error) });
+  });
+  logApp("info", "update: banner dismissed", { version });
+  return publish({ dismissedVersion: version });
 }
 
 /** 自动下载开关：写偏好并立刻反映到状态（下次检查生效；不会中断已开始的下载）。 */
@@ -510,6 +579,9 @@ export function registerUpdateChannels(): void {
   });
   ipcMain.handle(CHANNELS.updateDownload, () => openDownloadPage());
   ipcMain.handle(CHANNELS.updateSetAutoDownload, (_event, enabled: unknown) => setAutoDownload(enabled === true));
+  ipcMain.handle(CHANNELS.updateDismiss, (_event, version: unknown) =>
+    dismissUpdateBanner(typeof version === "string" ? version : ""),
+  );
 }
 
 function messageOf(error: unknown): string {

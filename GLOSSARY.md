@@ -23,6 +23,8 @@ Sqraft 是一款面向个人与小团队的**轻量级 UI 设计工具**：纯�
 | 填充规则 | Fill rule | 塗りつぶし規則 | 채우기 규칙 |
 | 文本 | Text | テキスト | 텍스트 |
 | 图片 | Image | 画像 | 이미지 |
+| 图标 | Icon | アイコン | 아이콘 |
+| 图标库 | Icon library | アイコンライブラリ | 아이콘 라이브러리 |
 | 组件 | Component | コンポーネント | 컴포넌트 |
 | 实例 | Instance | インスタンス | 인스턴스 |
 | 插槽 | Slot | スロット | 슬롯 |
@@ -95,12 +97,20 @@ _Avoid_: 群组、组合
 **图层（Layer）**：
 节点在层级面板中的呈现。说"图层面板"指节点树的可视化，不指另一种数据。
 
+**图标（Icon）**：
+内置 Lucide 图标落进文档后的形态：`icon/<name>` 的 frame（24 网格）+ 一条描边 path，不是独立的节点类型。
+_Avoid_: 图标节点、Icon 节点、SVG 素材
+
+**图标库（Icon library）**：
+随应用分发的 Lucide 目录（ISC，2177 个，24×24 线性），由 `scripts/build-icon-catalog.mjs` 生成；界面在左栏「图标」标签，MCP 用 `search_icons` / `insert_icon`（ADR-0051）。
+_Avoid_: 素材库（会与图片、组件混淆）
+
 **选区包围盒（Selection Bounds）**：
 多选时所有选中节点包围盒的并集（世界坐标，忽略旋转）。多选缩放、对齐与检查器的 X/Y/W/H 都以它为基准。
 _Avoid_: 选框、外框
 
 **参考线（Guide）**：
-页面上的水平/垂直对齐基准，存在页面节点的 `guides` 里（页面本地坐标），随文件保存；只画在 UI 叠加层，不进渲染与截图。
+页面上的水平/垂直对齐基准，存在页面节点的 `guides` 里（页面本地坐标），随文件保存；只画在 UI 叠加层，不进渲染与截图。0.1.2 起不再提供新建入口（标尺已移除），已有参考线仍可显隐与双击删除（ADR-0041）。
 _Avoid_: 辅助线、网格线
 
 ## 设计能力
@@ -258,12 +268,24 @@ _Avoid_: 变体切换器（作为独立概念）
 _Avoid_: 状态、款式
 
 **设计 Token（Token）**：
-命名的设计决策值（颜色、间距、字号、圆角、阴影），节点通过引用消费；单一取值，不引入模式/主题维度。数值 Token 通过 `fontSizeToken` / `lineHeightToken` / `letterSpacingToken` / `paragraphSpacingToken` / `strokeWidthToken` / `cornerRadiusTokens` / `gapToken` / `crossGapToken` / `paddingTokens` 被节点引用，圆角可逐角、内边距可逐边绑定。
+命名的设计决策值（颜色、间距、字号、圆角、阴影），节点通过引用消费。颜色与渐变 Token 带 `light` / `dark` 两列取值，`dark` 缺省即与 `light` 同值；数值 Token 只有单值。数值 Token 通过 `fontSizeToken` / `lineHeightToken` / `letterSpacingToken` / `paragraphSpacingToken` / `strokeWidthToken` / `cornerRadiusTokens` / `gapToken` / `crossGapToken` / `paddingTokens` 被节点引用，圆角可逐角、内边距可逐边绑定。
 _Avoid_: 样式变量
 
 **设计系统面板（Design System）**：
-左栏第三个 tab，把 Token 表按路径前缀分组展示的查看与维护入口：改值、新增、双击改名；写入统一走命令（`token.define` / `token.rename`）。
-_Avoid_: 变量面板、主题面板
+左栏第三个 tab，把 Token 表按路径前缀分组展示的查看与维护入口：改值（颜色行为 Light / Dark 两列）、新增、双击改名、默认主题与严格模式开关；写入统一走命令（`token.define` / `token.rename` / `doc.setDefaultTheme`）。
+_Avoid_: 变量面板
+
+**主题（Theme）**：
+Token 的一套取值；v1 只有 `light` / `dark` 两个模式，颜色与渐变 Token 各有一列，数值 Token 只有一列。文档有默认主题（`defaultTheme`，随文件保存），页面与画板可覆盖；编辑器另有一个不落盘的预览主题。
+_Avoid_: 配色模式、暗色模式（作为独立概念）、皮肤
+
+**主题覆盖（Theme override）**：
+页面或画板上的 `themeMode`，对整棵子树生效，就近祖先胜出；组件母版不带主题，实例跟随渲染位置。
+_Avoid_: 局部主题、继承链
+
+**Token 别名（Token alias）**：
+Token 的值指向另一个同类型 Token（`{ alias: "color/neutral/900" }`），运行时解析、不展开；链深上限 8 层，成环写入即拒。
+_Avoid_: 引用变量、继承 Token
 
 **快捷键（Shortcut）**：
 动作的可配置键位绑定；默认表在 `shortcuts.ts`，改动以差异形式存 `localStorage`，与文档无关。
@@ -358,8 +380,24 @@ _Avoid_: 搜索框（它不只是搜索）、快捷菜单
 Electron 的主进程部分：MCP 宿主、文件 IO、窗口与菜单。不持有文档状态。
 _Avoid_: 后端、服务端
 
-**欢迎页（Welcome）**：
-窗口在没有打开文档时的形态：新建、打开、最近 8 条。与"空文档"不同，欢迎页不是文档。
+**欢迎页（Home）**：
+常驻标签栏第 1 位、不可关闭的标签（ADR-0041）：新建、打开、最近 6 条。与"空文档"不同，Home 没有 `DocStore`，也不是文档。
+
+**标签（Tab）**：
+一个会话在顶部模块里的呈现，只有两种：Home 与文档。切换标签 = 切换活动会话（文档 + 撤销栈 + 选区 + 视图），不是切换文件窗口。
+_Avoid_: 页签、文档卡片、Tab 页（与"页面"混淆时最危险）
+
+**会话（Session）**：
+一个标签背后的全部状态：`DocStore` 实例、文件状态（路径 / 名字 / mtime / 脏标记）、视图状态（活动页 / 选区 / 缩放 / 栏 tab）。Home 是唯一没有 `DocStore` 的会话。
+
+**顶部模块（Top Bar）**：
+固定高 34px 的窗口顶部：Home + 标签 + `＋`，右端是保存状态、更新、面板开关、演示与 `⋯`。不是工具栏——工具在左侧竖条。
+
+**工具竖条（Tool Rail）**：
+画布左缘的 40px 浮动玻璃条：拖动 / 编辑模式与八个绘图工具。取代了 0.1.1 的顶部浮动工具栏胶囊。
+
+**面板开关（Panel Toggle）**：
+窗口级的单一开关：收起 / 展开左右两侧面板（`⌘\`、视图菜单与顶栏按钮同一动作）。不按标签记、不跨启动，`Esc` 不碰布局；"只剩画布"的姿态交给演示（ADR-0041）。
 
 **设置外壳（Settings Host）**：
 `SettingsHost.vue` 的应用内模态：左侧分类（通用 / MCP / 快捷键 / 高级）+ 右侧内容。四类用 `v-show` 常驻，切分类不重新挂载（ADR-0037）。

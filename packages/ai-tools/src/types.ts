@@ -1,7 +1,7 @@
 /**
  * 执行器的公共类型：宿主能力、工具上下文、分派签名。
  */
-import type { DocNode, DocStore, MeasureText, NodeId, NodeStyle } from "@sqraft/core";
+import type { DocNode, DocStore, MeasureText, NodeId, NodeStyle, ThemeMode } from "@sqraft/core";
 
 export type ToolExecutor = (name: string, args: Record<string, unknown>) => Promise<string>;
 
@@ -13,15 +13,42 @@ export interface ScreenshotRegion {
   height: number;
 }
 
+/** 工作台状态（app_state）：只读摘要，不含文档内容。 */
+export interface AppStateTab {
+  tabId: string;
+  name: string;
+  path: string | null;
+  dirty: boolean;
+  externalChange?: boolean;
+  home?: boolean;
+  active?: boolean;
+}
+
+export interface AppState {
+  active: {
+    tabId: string;
+    name: string;
+    path: string | null;
+    dirty: boolean;
+    externalChange: boolean;
+    page: { id: NodeId; name: string } | null;
+    selection: { id: NodeId; name: string; type: string }[];
+    /** 主题（ADR-0042）：文档默认与当前标签的预览；预览为 null 表示没在预览 */
+    theme: { default: ThemeMode; preview: ThemeMode | null };
+  };
+  tabs: AppStateTab[];
+  limit: number;
+}
+
 /** 文档级操作由宿主提供：工具层不直接碰文件系统与窗口。 */
 export interface DocumentHost {
-  /** 返回是否真的新建了；用户在"保存 / 不保存 / 取消"里选取消时返回 false。 */
-  newDocument(): Promise<boolean>;
   /**
    * 应用元信息（只读）：版本来自主进程 `app.getVersion()`，平台由宿主注入。
    * 宿主不提供时 `app_info` 明确报错，而不是编一个版本号。
    */
   appInfo?(): { name: string; version: string; platform: string } | Promise<{ name: string; version: string; platform: string }>;
+  /** 工作台状态：活动标签 + 全部标签 + 上限（agent 只能作用于活动标签） */
+  appState?(): AppState | Promise<AppState>;
   /**
    * 把 base64 位图落进资源仓库，返回 assetId 与原图尺寸。
    * 只收数据、不收路径——工具层不允许读任意文件。
@@ -38,6 +65,8 @@ export interface DocumentHost {
     pageId: NodeId;
     nodeIds?: NodeId[];
     scale: number;
+    /** 覆盖画布当前生效主题；省略即跟随画布（含预览） */
+    theme?: ThemeMode;
   }): Promise<{ image?: string; svg?: string; rasterized?: string[] }>;
   /** 导入字体（字节内联，不收路径），返回字族/字重/风格 */
   importFont?(fileName: string, dataBase64: string): Promise<{ family: string; weight: number; style: string } | null>;
@@ -51,6 +80,29 @@ export interface DocumentHost {
     x?: number;
     y?: number;
   }): Promise<SvgImportResult>;
+  /**
+   * 搜索内置图标库（Lucide）。命令与面板共用同一份目录；宿主不提供时工具报错。
+   */
+  searchIcons?(request: {
+    query: string;
+    limit: number;
+    category?: string;
+  }): Promise<{ library: string; total: number; icons: { name: string; tags: string[] }[] }>;
+  /**
+   * 插入一个内置图标：宿主负责生成 frame + 描边路径，一次调用一个撤销步。
+   * 不认识的图标名返回 unknown-icon，由工具层给可执行提示。
+   */
+  insertIcon?(request: {
+    name: string;
+    size: number;
+    pageId: NodeId;
+    parentId?: NodeId;
+    x?: number;
+    y?: number;
+  }): Promise<
+    | { ok: true; frameId: NodeId; width: number; height: number }
+    | { ok: false; reason: "unknown-icon" }
+  >;
 }
 
 /** SVG 整份导入失败的原因：宿主原样交回，文案由工具层决定。 */
@@ -90,7 +142,8 @@ export type SvgImportResult =
 /** 执行器向外提供的宿主能力（由渲染层注入；工具层不碰文件系统与 DOM）。 */
 export interface ToolContext {
   store: DocStore;
-  getScreenshot: (region?: ScreenshotRegion) => Promise<string>;
+  /** `theme` 覆盖画布当前生效主题；省略即跟随画布（含预览） */
+  getScreenshot: (region?: ScreenshotRegion, theme?: ThemeMode) => Promise<string>;
   getActivePageId?: () => NodeId | null;
   /** 宿主注入的文本测量：建/改文本节点时用 */
   measureText?: (node: DocNode, style: NodeStyle, text: string) => { width: number; height: number };

@@ -180,12 +180,12 @@ describe("节点剪贴板", () => {
           style: { fill: { token: "color/brand" } },
         },
       ],
-      tokens: { "color/brand": { type: "color", value: "#222222" } },
+      tokens: { "color/brand": { type: "color", values: { light: "#222222"  } } },
       assets: {},
     });
 
     expect(await pasteNodesFromClipboard(deps(null))).toBe(true);
-    expect(docStore.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#222222" });
+    expect(docStore.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#222222"  } });
 
     docStore.undo();
     expect(docStore.doc.tokens["color/brand"]).toBeUndefined();
@@ -202,12 +202,12 @@ describe("节点剪贴板", () => {
       version: 1,
       rootIds: ["r1"],
       nodes: [createNode("rect", { id: "r1", x: 0, y: 0, width: 10, height: 10 })],
-      tokens: { "color/brand": { type: "color", value: "#222222" } },
+      tokens: { "color/brand": { type: "color", values: { light: "#222222"  } } },
       assets: {},
     });
 
     await pasteNodesFromClipboard(deps(null));
-    expect(docStore.doc.tokens["color/brand"].value).toBe("#111111");
+    expect(docStore.doc.tokens["color/brand"].values.light).toBe("#111111");
   });
 
   it("实例的母版不在目标文档时降级为画板", async () => {
@@ -270,8 +270,8 @@ describe("节点剪贴板：数值 Token", () => {
     expect(await copySelectionToClipboard()).toBe(true);
 
     const payload = JSON.parse(clipboard) as { tokens: Record<string, { type: string; value: number }> };
-    expect(payload.tokens["size/body"]).toEqual({ type: "number", value: 18 });
-    expect(payload.tokens["space/md"]).toEqual({ type: "number", value: 12 });
+    expect(payload.tokens["size/body"]).toEqual({ type: "number", values: { light: 18  } });
+    expect(payload.tokens["space/md"]).toEqual({ type: "number", values: { light: 12  } });
 
     // 模拟目标文档：Token 与源节点都不存在
     docStore.apply({ type: "node.delete", params: { nodeId: node.id } });
@@ -279,10 +279,48 @@ describe("节点剪贴板：数值 Token", () => {
     docStore.apply({ type: "token.delete", params: { path: "space/md" } });
 
     expect(await pasteNodesFromClipboard(deps(null))).toBe(true);
-    expect(docStore.doc.tokens["size/body"]).toEqual({ type: "number", value: 18 });
+    expect(docStore.doc.tokens["size/body"]).toEqual({ type: "number", values: { light: 18  } });
     const pasted = docStore.doc.nodes[ui.selection[0]];
     expect(pasted.style.fontSizeToken).toBe("size/body");
     expect(pasted.layout?.gapToken).toBe("space/md");
     expect(pasted.layout?.paddingTokens?.left).toBe("space/md");
+  });
+
+});
+
+describe("节点剪贴板：旧载荷", () => {
+  beforeEach(() => {
+    clipboard = "";
+    docStore.replace(createDocWithPage());
+    ui.selection = [];
+  });
+
+  it("0.1.2 的单值 Token 载荷照样能粘（迁移成浅色列）", async () => {
+    const pageId = firstPageId(docStore.doc)!;
+    docStore.apply(
+      { type: "token.define", params: { path: "color/old", tokenType: "color", value: "#3366ff", darkValue: "#8fb3ff" } },
+      "token",
+    );
+    const node = createNode("rect", {
+      name: "R",
+      parentId: pageId,
+      width: 10,
+      height: 10,
+      style: { fill: { token: "color/old" } },
+    });
+    docStore.apply({ type: "node.create", params: { nodes: [node], parentId: pageId } });
+    select([node.id]);
+    expect(await copySelectionToClipboard()).toBe(true);
+
+    // 把载荷改回两列化之前的形状：Token 只有一个 `value`
+    const legacy = JSON.parse(clipboard) as { tokens: Record<string, unknown> };
+    legacy.tokens["color/old"] = { type: "color", value: "#3366ff" };
+    clipboard = JSON.stringify(legacy);
+
+    docStore.apply({ type: "node.delete", params: { nodeId: node.id } });
+    docStore.apply({ type: "token.delete", params: { path: "color/old" } });
+
+    expect(await pasteNodesFromClipboard(deps(null))).toBe(true);
+    expect(docStore.doc.tokens["color/old"]).toEqual({ type: "color", values: { light: "#3366ff" } });
   });
 });

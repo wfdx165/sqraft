@@ -16,17 +16,18 @@ import { parseLatest } from "./protocol";
 const now = 1_700_000_000_000;
 const sha = "b".repeat(64);
 
-function manifest(version: string) {
+function manifest(version: string, assets?: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   return parseLatest({
     version,
     notes: "说明",
     publishedAt: "2026-11-03T00:00:00Z",
-    assets: {
+    assets: assets ?? {
       "mac-arm64": {
         url: "https://github.com/wfdx165/sqraft/releases/download/v2/Sqraft.zip",
         sha256: sha,
       },
     },
+    ...extra,
   });
 }
 
@@ -62,9 +63,16 @@ describe("检查更新的闸门", () => {
 
 describe("被阻断的阶段", () => {
   it("下载中 / 等空闲 / 已就绪阻断，其余阶段放行", () => {
-    const blocked = ["idle", "checking", "up-to-date", "available", "error", "dev", "unsupported"].filter(
-      (phase) => isCheckBlocked(phase as Parameters<typeof isCheckBlocked>[0]),
-    );
+    const blocked = [
+      "idle",
+      "checking",
+      "up-to-date",
+      "available",
+      "incompatible",
+      "error",
+      "dev",
+      "unsupported",
+    ].filter((phase) => isCheckBlocked(phase as Parameters<typeof isCheckBlocked>[0]));
     expect(blocked).toEqual([]);
     expect(isCheckBlocked("downloading")).toBe(true);
     expect(isCheckBlocked("waiting")).toBe(true);
@@ -124,6 +132,8 @@ describe("拿到 latest.json 之后", () => {
     manual: false,
     installable: true,
     autoDownload: true,
+    arch: "arm64",
+    systemVersion: "11.7.10",
   } as const;
 
   it("不高于当前版本 → 已是最新，不下载", () => {
@@ -135,12 +145,32 @@ describe("拿到 latest.json 之后", () => {
     );
   });
 
-  it("更高版本 → 带 mac-arm64 资产去下载", () => {
+  it("更高版本 → 带当前架构的资产去下载", () => {
     const plan = planForLatest({ ...base, manifest: manifest("0.2.0") });
     expect(plan.kind).toBe("update");
     if (plan.kind !== "update") throw new Error("unreachable");
     expect(plan.asset.sha256).toBe(sha);
     expect(plan.notes).toBe("说明");
+  });
+
+  it("x64 机器选 mac-x64 资产，不拿 arm64 顶替", () => {
+    const asset = (name: string) => ({
+      url: `https://github.com/wfdx165/sqraft/releases/download/v2/${name}`,
+      sha256: sha,
+    });
+    const plan = planForLatest({
+      ...base,
+      arch: "x64",
+      manifest: manifest("0.2.0", { "mac-arm64": asset("arm64.zip"), "mac-x64": asset("x64.zip") }),
+    });
+    expect(plan.kind).toBe("update");
+    if (plan.kind !== "update") throw new Error("unreachable");
+    expect(plan.asset.url).toContain("x64.zip");
+  });
+
+  it("清单里没有当前架构的包 → 只提示手动下载，绝不装错架构", () => {
+    const plan = planForLatest({ ...base, arch: "x64", manifest: manifest("0.2.0") });
+    expect(plan.kind).toBe("available");
   });
 
   it("不能就地安装的平台（Windows）只提示新版本，不要求资产", () => {
@@ -169,5 +199,47 @@ describe("拿到 latest.json 之后", () => {
   it("失败版本之后出现更高版本时自动检查恢复", () => {
     const plan = planForLatest({ ...base, manifest: manifest("0.2.1"), failedVersion: "0.2.0" });
     expect(plan.kind).toBe("update");
+  });
+
+  it("当前系统低于 minOS → 停在可用版本，不下载", () => {
+    const plan = planForLatest({ ...base, manifest: manifest("0.2.0", undefined, { minOS: "12.0" }) });
+    expect(plan.kind).toBe("incompatible");
+    if (plan.kind !== "incompatible") throw new Error("unreachable");
+    expect(plan.minOS).toBe("12.0");
+  });
+
+  it("系统等于或高于 minOS → 正常下载", () => {
+    expect(
+      planForLatest({ ...base, systemVersion: "12.0", manifest: manifest("0.2.0", undefined, { minOS: "12.0" }) })
+        .kind,
+    ).toBe("update");
+    expect(
+      planForLatest({ ...base, systemVersion: "12.6", manifest: manifest("0.2.0", undefined, { minOS: "12.0" }) })
+        .kind,
+    ).toBe("update");
+  });
+
+  it("清单没有 minOS → 不限制系统", () => {
+    expect(planForLatest({ ...base, manifest: manifest("0.2.0") }).kind).toBe("update");
+  });
+
+  it("只能手动安装的平台（Windows）忽略 minOS", () => {
+    const plan = planForLatest({
+      ...base,
+      installable: false,
+      manifest: manifest("0.2.0", undefined, { minOS: "12.0" }),
+    });
+    expect(plan.kind).toBe("available");
+  });
+
+  it("系统版本读不到时不自动下载（保守）", () => {
+    for (const systemVersion of [null, ""]) {
+      const plan = planForLatest({
+        ...base,
+        systemVersion,
+        manifest: manifest("0.2.0", undefined, { minOS: "12.0" }),
+      });
+      expect(plan.kind).toBe("incompatible");
+    }
   });
 });

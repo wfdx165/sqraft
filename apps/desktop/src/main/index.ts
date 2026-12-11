@@ -6,6 +6,7 @@ import { attachCloseGuard, registerCloseChannels } from "./close-guard";
 import { registerFileChannels } from "./ipc";
 import { registerDocProtocol, registerDocSchemePrivileges } from "./doc-stream";
 import { registerImageCacheChannels } from "./image-cache";
+import { initProxy, registerNetworkChannels } from "./net/proxy";
 import { registerMcpChannels, shutdownMcp, startMcp } from "./mcp";
 import { logApp } from "./mcp/log";
 import { removeStaleCliLink } from "./mcp/setup";
@@ -150,7 +151,9 @@ function createWindow(): void {
     // macOS 让红绿灯浮在左栏上；Windows / Linux 用系统标题栏并常显菜单栏——
     // 隐藏后只有 Alt 能唤起，"打开日志目录""清空图片缓存"这类排障入口等于找不到
     titleBarStyle: isMac ? "hiddenInset" : "default",
-    trafficLightPosition: isMac ? { x: 18, y: 18 } : undefined,
+    // 红绿灯是 12px 圆点，y 是这组点的上边缘：顶栏 34px（TopBar.vue），
+    // (34 - 12) / 2 = 11 才与 24px 标签的中线对齐。改顶栏高度时这里要跟着改。
+    trafficLightPosition: isMac ? { x: 18, y: 11 } : undefined,
     autoHideMenuBar: false,
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
@@ -219,12 +222,15 @@ app.whenReady().then(async () => {
   registerDocProtocol();
   registerFileChannels();
   registerImageCacheChannels();
+  registerNetworkChannels();
   registerCloseChannels();
   registerMenuChannels();
   registerMcpChannels();
   await initRecentFiles();
   // 偏好里没有 language 时按 auto；解析出实际语言后再建一次菜单
   initMainI18n(currentPreferences().language ?? "auto");
+  // 代理必须在更新器起来之前应用：更新器启动 5 秒后就会出网（ADR-0050）
+  await initProxy();
   rebuildMenu();
   // 更新器依赖偏好（节流时间、已下载版本），必须排在 initRecentFiles 之后
   await initUpdater();

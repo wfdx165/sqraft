@@ -9,9 +9,11 @@ import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import { Readable, Transform } from "node:stream";
+import type { Readable } from "node:stream";
+import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isTrustedUpdateUrl } from "./protocol";
+import { headerOf, requestStream } from "../net/client";
 import { t } from "../i18n";
 
 export interface DownloadRequest {
@@ -107,28 +109,25 @@ export class DownloadWatchdog {
 }
 
 /**
- * 手动跟随重定向：每一跳都要过白名单，避免 GitHub 之外的地址把请求接走。
- * fetch 的自动跟随只能看终点，中间跳过一次就失去了校验机会。
+ * 逐跳跟随重定向：每一跳都要过白名单，避免 GitHub 之外的地址把请求接走。
+ * 走 `main/net/client.ts` 的 `net.request`（Chromium 栈），代理设置才有意义；
+ * `fetch` 的自动跟随只能看终点，中间跳过一次就失去了校验机会。
  */
-async function openStream(url: string, watchdog: DownloadWatchdog): Promise<Response> {
-  let current = url;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!isTrustedUpdateUrl(current)) throw new Error(t("update.downloadUrlNotAllowed", { url: current }));
-    const response = await fetch(current, {
-      redirect: "manual",
-      signal: watchdog.signal,
-      headers: { accept: "application/octet-stream" },
-    });
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) throw new Error(t("update.redirectNoTarget", { status: response.status }));
-      current = new URL(location, current).toString();
-      continue;
-    }
-    if (!response.ok) throw new Error(t("update.downloadHttp", { status: response.status }));
-    return response;
+async function openStream(
+  url: string,
+  watchdog: DownloadWatchdog,
+): Promise<{ headers: Record<string, string | string[]>; stream: Readable }> {
+  const response = await requestStream(url, {
+    policy: isTrustedUpdateUrl,
+    signal: watchdog.signal,
+    maxRedirects: MAX_REDIRECTS,
+    // 不压缩：content-length 才是真实字节数，进度与"收全了没有"的判断都靠它
+    headers: { accept: "application/octet-stream", "accept-encoding": "identity" },
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(t("update.downloadHttp", { status: response.status }));
   }
-  throw new Error(t("update.tooManyRedirects"));
+  return { headers: response.headers, stream: response.stream };
 }
 
 export async function downloadVerified(request: DownloadRequest): Promise<void> {
@@ -141,9 +140,8 @@ export async function downloadVerified(request: DownloadRequest): Promise<void> 
     const response = await openStream(request.url, watchdog);
     watchdog.connected();
 
-    const lengthHeader = response.headers.get("content-length");
+    const lengthHeader = headerOf(response.headers, "content-length");
     const total = request.size ?? (lengthHeader ? Number.parseInt(lengthHeader, 10) : null) ?? null;
-    if (!response.body) throw new Error(t("update.noBody"));
 
     const hash = createHash("sha256");
     let received = 0;
@@ -157,8 +155,8 @@ export async function downloadVerified(request: DownloadRequest): Promise<void> 
       },
     });
 
-    // 主进程是 Node 环境：web stream 转 Node stream，边下边算哈希，不把 120MB 全放进内存
-    await pipeline(Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]), tap, createWriteStream(part));
+    // 主进程是 Node 环境：边下边算哈希，不把 120MB 全放进内存
+    await pipeline(response.stream, tap, createWriteStream(part));
     // 响应体已经收完：后面的哈希与改名不该再被 60 分钟硬上限掐掉
     watchdog.dispose();
 

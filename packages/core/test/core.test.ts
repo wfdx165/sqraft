@@ -122,7 +122,7 @@ describe("命令系统", () => {
 describe("Token 改名", () => {
   it("改名后节点引用跟随，撤销后路径与引用双双还原", () => {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/primary"] = { type: "color", value: "#3366ff" };
+    store.doc.tokens["color/primary"] = { type: "color", values: { light: "#3366ff"  } };
     const pageId = store.doc.rootIds[0];
     const rect = createNode("rect", {
       name: "R",
@@ -146,7 +146,7 @@ describe("Token 改名", () => {
 
     store.apply({ type: "token.rename", params: { from: "color/primary", to: "brand/primary" } });
     expect(store.doc.tokens["color/primary"]).toBeUndefined();
-    expect(store.doc.tokens["brand/primary"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["brand/primary"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(tokenOf(store.doc.nodes[rect.id].style.fill)).toBe("brand/primary");
     expect(tokenOf(store.doc.nodes[rect.id].style.stroke)).toBe("brand/primary");
     expect(store.doc.nodes[rect.id].style.effects?.[0]).toMatchObject({ color: { token: "brand/primary" } });
@@ -155,7 +155,7 @@ describe("Token 改名", () => {
 
     store.undo();
     expect(store.doc.tokens["brand/primary"]).toBeUndefined();
-    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", value: "#3366ff" });
+    expect(store.doc.tokens["color/primary"]).toEqual({ type: "color", values: { light: "#3366ff"  } });
     expect(tokenOf(store.doc.nodes[rect.id].style.fill)).toBe("color/primary");
     expect(tokenOf(store.doc.nodes[rect.id].style.stroke)).toBe("color/primary");
     expect(store.doc.nodes[rect.id].style.effects?.[0]).toMatchObject({ color: { token: "color/primary" } });
@@ -168,8 +168,8 @@ describe("Token 改名", () => {
 
   it("只改引用了该 Token 的节点，其它节点不动", () => {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/text"] = { type: "color", value: "#1a1a1a" };
-    store.doc.tokens["color/primary"] = { type: "color", value: "#3366ff" };
+    store.doc.tokens["color/text"] = { type: "color", values: { light: "#1a1a1a"  } };
+    store.doc.tokens["color/primary"] = { type: "color", values: { light: "#3366ff"  } };
     const pageId = store.doc.rootIds[0];
     const a = createNode("rect", { name: "A", style: { fill: { token: "color/text" } } });
     const b = createNode("rect", { name: "B", style: { fill: { token: "color/primary" } } });
@@ -185,8 +185,8 @@ describe("Token 改名", () => {
 
   it("源不存在或目标重名时抛错且不改文档", () => {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/text"] = { type: "color", value: "#1a1a1a" };
-    store.doc.tokens["color/primary"] = { type: "color", value: "#3366ff" };
+    store.doc.tokens["color/text"] = { type: "color", values: { light: "#1a1a1a"  } };
+    store.doc.tokens["color/primary"] = { type: "color", values: { light: "#3366ff"  } };
     const before = JSON.stringify(store.doc.tokens);
     expect(() => store.apply({ type: "token.rename", params: { from: "color/nope", to: "x/y" } })).toThrow();
     expect(() => store.apply({ type: "token.rename", params: { from: "color/primary", to: "color/text" } })).toThrow();
@@ -324,7 +324,7 @@ describe("Token 解析", () => {
   it("解析引用与字面量；缺失 Token 以示警色返回", () => {
     const doc = createDocWithPage();
     // 新文档不再预置 Token：这里显式造一个用于解析
-    doc.tokens["color/primary"] = { type: "color", value: "#3366ff" };
+    doc.tokens["color/primary"] = { type: "color", values: { light: "#3366ff"  } };
     expect(resolvePaint(doc, { token: "color/primary" })).toBe("#3366ff");
     expect(resolvePaint(doc, { value: "#123456" })).toBe("#123456");
     expect(resolvePaint(doc, { token: "color/missing" })).toBe("#ff00ff");
@@ -2153,13 +2153,13 @@ describe("迁移：formatVersion 1 → 2", () => {
       tokens: {},
     };
     migrateDoc(state as never, 11);
-    expect(state.formatVersion).toBe(12);
+    expect(state.formatVersion).toBe(CURRENT_FORMAT_VERSION);
     expect(state.nodes[path.id].vector).toEqual({
       contours: [{ closed: true, anchors }],
       fillRule: "nonzero",
     });
     const snapshot = JSON.stringify(state);
-    migrateDoc(state as never, 12);
+    migrateDoc(state as never, CURRENT_FORMAT_VERSION);
     expect(JSON.stringify(state)).toBe(snapshot);
   });
 });
@@ -3033,13 +3033,13 @@ describe("Token 删除", () => {
   it("新建 Token 的逆是删除：撤销不留孤儿条目，重做能回来", () => {
     const store = new DocStore(createDocWithPage());
     store.apply({ type: "token.define", params: { path: "color/brand", tokenType: "color", value: "#123456" } });
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#123456" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#123456"  } });
 
     store.undo();
     expect(store.doc.tokens["color/brand"]).toBeUndefined();
 
     store.redo();
-    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", value: "#123456" });
+    expect(store.doc.tokens["color/brand"]).toEqual({ type: "color", values: { light: "#123456"  } });
   });
 });
 
@@ -3480,8 +3480,8 @@ describe("Token 严格模式（ADR-0035）", () => {
 describe("渐变 Paint", () => {
   it("stop 颜色支持 Token，并按 offset 排序", () => {
     const doc = createDocWithPage();
-    doc.tokens["color/a"] = { type: "color", value: "#000000" };
-    doc.tokens["color/b"] = { type: "color", value: "#ffffff" };
+    doc.tokens["color/a"] = { type: "color", values: { light: "#000000"  } };
+    doc.tokens["color/b"] = { type: "color", values: { light: "#ffffff"  } };
     expect(
       resolvePaintSpec(doc, {
         type: "linear",
@@ -3520,7 +3520,7 @@ describe("渐变 Paint", () => {
 
   it("Token 改名会同步渐变 stop 的引用", () => {
     const store = new DocStore(createDocWithPage());
-    store.doc.tokens["color/old"] = { type: "color", value: "#111111" };
+    store.doc.tokens["color/old"] = { type: "color", values: { light: "#111111"  } };
     const pageId = store.doc.rootIds[0];
     const rect = createNode("rect", {
       style: {

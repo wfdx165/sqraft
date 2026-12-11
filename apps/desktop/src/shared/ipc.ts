@@ -7,6 +7,13 @@ import type { LanguagePreference, Locale, MessageKey } from "./i18n";
 import type { McpClientChannel, McpClientId, McpClientIssueCode } from "./mcp-clients";
 import type { CommandId } from "./commands";
 
+/** 磁盘文件的状态（外部改动检测用）：只 stat，不读内容。 */
+export interface FileStat {
+  path: string;
+  exists: boolean;
+  mtimeMs: number;
+}
+
 export interface OpenedFile {
   path: string;
   name: string;
@@ -30,6 +37,8 @@ export interface SaveFileRequest {
   bytes: Uint8Array;
   /** 上次读/写时记录的磁盘时间戳；不一致说明文件被外部改过。 */
   expectedMtimeMs: number | null;
+  /** 欢迎页「最近打开」的封面（JPEG，约 480×300）；缺省表示这次不更新 */
+  thumbnail?: Uint8Array;
 }
 
 export type SaveFileResult =
@@ -40,12 +49,34 @@ export type SaveFileResult =
 export interface SaveAsRequest {
   suggestedName: string;
   bytes: Uint8Array;
+  /** 见 SaveFileRequest.thumbnail */
+  thumbnail?: Uint8Array;
+  /** 其它标签已占用的路径：主进程在写盘前比对，冲突就拒绝，避免两份标签指向同一个文件 */
+  otherPaths?: string[];
 }
 
 export type SaveAsResult =
   | { status: "canceled" }
+  /** 目标文件已经开在另一个标签里：这次没有写盘 */
+  | { status: "conflict"; path: string; name: string }
   | { status: "ok"; path: string; name: string; mtimeMs: number }
   | { status: "error"; message: string };
+
+/** 欢迎页「最近打开」的一条：文件可能已被移动或删除（mtimeMs = null）。 */
+export interface RecentEntry {
+  path: string;
+  name: string;
+  /** 磁盘时间戳；null = 文件不存在 */
+  mtimeMs: number | null;
+  /** 封面图 data URL；没有缓存（旧文件 / 外部改过）时为 null */
+  thumbnail: string | null;
+}
+
+export interface RecentThumbnailRequest {
+  path: string;
+  mtimeMs: number;
+  bytes: Uint8Array;
+}
 
 /** 多倍率导出的设置（偏好里持久化，也是对话框的默认值）。 */
 export interface ExportSettings {
@@ -237,6 +268,7 @@ export interface CloseRequest {
 /**
  * 更新器阶段：`dev` / `unsupported` 都不发请求。
  * `available` = 只提示新版本、引导去下载页（Windows，或关闭了自动下载）。
+ * `incompatible` = 新版本要求更高的 macOS；当前系统停在可用版本，不下载。
  * `waiting` = 已发现新版本，等窗口失焦后再开始自动下载。
  */
 export type UpdatePhase =
@@ -246,6 +278,7 @@ export type UpdatePhase =
   | "checking"
   | "up-to-date"
   | "available"
+  | "incompatible"
   | "waiting"
   | "downloading"
   | "ready"
@@ -257,6 +290,8 @@ export interface UpdateState {
   latestVersion: string | null;
   notes: string | null;
   publishedAt: string | null;
+  /** 新版本要求的最低 macOS 版本（来自 latest.json 的 minOS）；没有限制为 null */
+  minOS: string | null;
   /** 下载进度 0–1；非下载阶段保留上一次值 */
   progress: number;
   /** 面向用户的状态说明（失败原因等）；没有额外信息时为 null */
@@ -267,6 +302,79 @@ export interface UpdateState {
   supported: boolean;
   /** 自动下载开关（设置 → 高级）；关闭后只提示新版本 */
   autoDownload: boolean;
+  /** 用户手动关闭过更新横幅的版本：同一版本不再提示，出现更新版本时重新提示 */
+  dismissedVersion: string | null;
+  /** 手动检查失败且当前走的是自配代理时，界面给一条"检查网络设置"的提示 */
+  proxyHint: boolean;
+}
+
+/** 网络代理的三种模式：跟随系统 / 直连 / 手动（ADR-0050） */
+export type ProxyMode = "system" | "direct" | "manual";
+
+/** 实际生效的来源：设置里的手动代理、环境变量，或系统设置 */
+export type ProxySource = "system" | "direct" | "manual" | "env";
+
+/** 出网失败的大类：只用于提示与日志分类，不参与重试决策 */
+export type NetworkErrorKind = "proxy" | "auth" | "dns" | "timeout" | "tls" | "other";
+
+export interface NetworkPreferencesView {
+  mode: ProxyMode;
+  /** 手动模式的代理地址；其它模式为 null */
+  url: string | null;
+  /** 用户在默认绕过规则之外追加的条目 */
+  bypass: string[];
+  username: string | null;
+  hasPassword: boolean;
+  /** 密码存着但解不开（换了机器 / 系统钥匙串不可用）：需要重填 */
+  passwordUnreadable: boolean;
+}
+
+export interface SystemProxyInfo {
+  /** `set` = 有明确代理；`pac` = 脚本；`auto` = 自动检测；`unknown` = 读不到 */
+  status: "set" | "none" | "pac" | "auto" | "unknown";
+  url: string | null;
+  pacUrl: string | null;
+}
+
+export interface NetworkEffective {
+  source: ProxySource;
+  /** 手动 / 环境变量生效时的地址，仅用于展示 */
+  display: string | null;
+  /** 命中的环境变量名（如 `HTTPS_PROXY`）；没有则为 null */
+  envVariable: string | null;
+  /** 实际下发给 Chromium 的绕过条目（不含默认项） */
+  bypass: string[];
+}
+
+export interface NetworkState {
+  prefs: NetworkPreferencesView;
+  effective: NetworkEffective;
+  system: SystemProxyInfo;
+}
+
+/** 保存网络设置：`password` 传 null 表示清空，缺省表示不改 */
+export interface NetworkSaveInput {
+  mode: ProxyMode;
+  url?: string | null;
+  bypass?: string[];
+  username?: string | null;
+  password?: string | null;
+}
+
+export interface NetworkSaveResult {
+  ok: boolean;
+  /** 校验失败的原因（已按界面语言翻译）；成功时为 null */
+  error: string | null;
+  state: NetworkState | null;
+}
+
+export interface NetworkTestResult {
+  ok: boolean;
+  status: number | null;
+  ms: number;
+  /** 失败原文（含 cause 链），成功时为 null */
+  error: string | null;
+  kind: NetworkErrorKind | null;
 }
 
 export interface SqraftApi {
@@ -283,9 +391,15 @@ export interface SqraftApi {
     exportMatrix(request: ExportMatrixRequest): Promise<ExportMatrixResult>;
     /** 读取上次的多倍率导出设置（对话框默认值） */
     exportSettings(): Promise<ExportSettings>;
+    /** 批量 stat 已保存的文档：外部改动检测只查 mtime，不读内容 */
+    stat(paths: string[]): Promise<FileStat[]>;
   };
   dialog: {
-    unsaved(): Promise<UnsavedChoice>;
+    /**
+     * 未保存确认框。`names` 给 1 个时问"这个文档"，给多个时问聚合的"保存全部 / 全部不保存"。
+     * 返回的 `save` 在聚合语义下表示"保存全部"。
+     */
+    unsaved(names?: string[]): Promise<UnsavedChoice>;
     overwrite(): Promise<OverwriteChoice>;
     error(message: string): Promise<void>;
   };
@@ -315,7 +429,11 @@ export interface SqraftApi {
     onClientsSynced(handler: (event: McpClientsSyncEvent) => void): () => void;
   };
   recent: {
-    list(): Promise<{ path: string; name: string }[]>;
+    list(): Promise<RecentEntry[]>;
+    /** 打开文件后补一张封面（旧版保存的文件没有封面）；失败不影响打开 */
+    putThumbnail(request: RecentThumbnailRequest): Promise<void>;
+    /** 清空最近列表与封面缓存（文件本身不动） */
+    clear(): Promise<void>;
   };
   update: {
     /** 当前状态（渲染层挂载时取一次） */
@@ -328,8 +446,17 @@ export interface SqraftApi {
     download(): Promise<boolean>;
     /** 自动下载开关：`false` 时只提示新版本（下次检查生效） */
     setAutoDownload(enabled: boolean): Promise<UpdateState>;
+    /** 关闭更新横幅：按版本记住，同一版本以后启动不再提示 */
+    dismiss(version: string): Promise<UpdateState>;
     /** 主进程推送的状态变化 */
     onState(handler: (state: UpdateState) => void): () => void;
+  };
+  network: {
+    /** 当前设置、生效来源与（只读）系统代理；打开设置页时取一次 */
+    state(): Promise<NetworkState>;
+    set(input: NetworkSaveInput): Promise<NetworkSaveResult>;
+    /** 用当前配置请求一次更新清单，验证代理是否真的通 */
+    test(): Promise<NetworkTestResult>;
   };
   menu: {
     /** 菜单点击 → 与快捷键相同的动作 id */
@@ -382,8 +509,8 @@ export interface SqraftApi {
     signalReady(): void;
     /** 主进程请求打开某个文件（recent / 拖拽 / 文件关联 / 第二实例） */
     onOpenRequest(handler: (path: string) => void): () => void;
-    /** 让主进程显示"已修改"标记并记住脏状态 */
-    setDirty(dirty: boolean, name: string): void;
+    /** 让主进程显示"已修改"标记并记住脏状态（anyDirty 拦退出，active* 只影响标题） */
+    setDirty(state: { anyDirty: boolean; activeName: string; activeDirty: boolean }): void;
     /** 渲染层日志：主进程统一格式化，写终端与平台日志目录（`app.getPath("logs")`） */
     log(level: AppLogLevel, event: string, fields?: Record<string, unknown>): void;
     /** 主进程请求关闭；渲染层处理完保存后调用 finishClose */
@@ -391,6 +518,10 @@ export interface SqraftApi {
     finishClose(quit: boolean): void;
     /** 用户在"保存 / 不保存 / 取消"里选了取消：解除挂起的关闭请求 */
     cancelClose(): void;
+    /** 请求关闭当前窗口（Home 上按 ⌘W）：仍走 CloseGuard 的未保存检查 */
+    closeWindow(): void;
+    /** 在系统文件管理器里定位一个文件（标签右键）；文件不存在时忽略 */
+    revealPath(path: string): Promise<void>;
   };
 }
 
@@ -404,6 +535,7 @@ export const CHANNELS = {
   prefsGradientPresets: "prefs:gradient-presets",
   prefsSetGradientPresets: "prefs:set-gradient-presets",
   fileOpenPath: "file:open-path",
+  fileStat: "file:stat",
   fileOpenRequest: "file:open-request",
   fileDropped: "file:dropped",
   dialogUnsaved: "dialog:unsaved",
@@ -436,12 +568,18 @@ export const CHANNELS = {
   /** 在访达里打开许可文本目录（关于面板的「开源许可」） */
   appShowLicenses: "app:show-licenses",
   recentList: "recent:list",
+  recentThumbnail: "recent:thumbnail",
+  recentClear: "recent:clear",
   updateState: "update:state",
   updateCheck: "update:check",
   updateRestart: "update:restart",
   updateDownload: "update:download",
   updateSetAutoDownload: "update:set-auto-download",
+  updateDismiss: "update:dismiss",
   updateChanged: "update:changed",
+  networkState: "network:state",
+  networkSet: "network:set",
+  networkTest: "network:test",
   menuCommand: "menu:command",
   menuSetBindings: "menu:set-bindings",
   menuSetState: "menu:set-state",
@@ -451,4 +589,6 @@ export const CHANNELS = {
   appRequestClose: "app:request-close",
   appFinishClose: "app:finish-close",
   appCancelClose: "app:cancel-close",
+  appCloseWindow: "app:close-window",
+  appRevealPath: "app:reveal-path",
 } as const;

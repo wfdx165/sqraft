@@ -20,6 +20,7 @@ import {
   type UpdatePreferences,
   type WindowBounds,
 } from "./preferences";
+import type { StoredNetworkPreferences } from "./net/config";
 import { setRecentFiles } from "./menu";
 
 let recent: string[] = [];
@@ -84,6 +85,16 @@ export async function patchUpdatePreferences(patch: Partial<UpdatePreferences>):
   await savePreferences(preferencesFile(), preferences);
 }
 
+/** 网络代理偏好：密码字段是 safeStorage 密文，读写都在主进程（ADR-0050）。 */
+export function networkPreferences(): StoredNetworkPreferences {
+  return { ...(preferences.network ?? {}) };
+}
+
+export async function patchNetworkPreferences(next: StoredNetworkPreferences): Promise<void> {
+  preferences = { ...preferences, network: next };
+  await savePreferences(preferencesFile(), preferences);
+}
+
 /** 用户渐变预设（渲染层负责语义校验；这里只夹上限并落盘）。 */
 export function gradientPresetPreferences(): GradientValue[] {
   return sanitizeGradientPresets(preferences.gradientPresets);
@@ -117,6 +128,16 @@ export async function touchRecentFile(path: string): Promise<void> {
   setRecentFiles(recent);
   if (process.platform === "darwin") app.addRecentDocument(path);
   preferences = { ...preferences, recentFiles: recent };
+  await savePreferences(preferencesFile(), preferences);
+}
+
+/** 从最近列表整体清空（欢迎页的「清空」）：菜单、偏好与 macOS 最近文档一起清。 */
+export async function clearRecentFiles(): Promise<void> {
+  if (recent.length === 0) return;
+  recent = [];
+  setRecentFiles(recent);
+  if (process.platform === "darwin") app.clearRecentDocuments();
+  preferences = { ...preferences, recentFiles: [] };
   await savePreferences(preferencesFile(), preferences);
 }
 

@@ -9,7 +9,7 @@ Sqraft 是纯单机桌面应用（Electron 壳 + Vue 3 / Canvas 2D 渲染层）�
 ```
 ┌─────────────────────────────────────────────────────┐
 │  apps/desktop（Electron 壳 + Vue 3 渲染层）                             │
-│  工具栏 / 图层面板 / 检查器 / 欢迎页                    │
+│  顶部标签模块 / 工具竖条 / 图层面板 / 检查器 / Home     │
 └───────────────┬─────────────────────┬───────────────┘
                 │ 用户事件 → 命令        │ 工具调用
 ┌───────────────▼─────────────┐ ┌─────▼───────────────┐
@@ -43,7 +43,7 @@ packages/core/src/
 ├── model/        节点类型、文档结构、树不变量
 ├── command/      命令定义、应用器、事务、撤销栈
 ├── layout/       自动布局求解器（纯函数）
-├── token/        Token 集合、模式、引用解析
+├── token/        Token 集合、主题解析、引用解析
 └── component/    组件/实例、属性模型、覆盖
 
 packages/render/src/
@@ -52,9 +52,10 @@ packages/render/src/
 └── renderer.ts   文档树遍历与绘制序（命中检测在 apps/desktop/src/renderer/canvas/hit.ts）
 
 packages/ai-tools/src/
-├── index.ts      执行器装配：按工具名分派、写工具事务 + 诊断接线
+├── index.ts      执行器装配：按工具名分派、按 schema 拦未知参数、写工具事务 + 诊断接线
 ├── tools.ts      工具清单（JSON Schema + 描述，唯一真源）
 ├── args.ts       参数解析与校验
+├── validate-args.ts 未知参数校验（只查 additionalProperties: false 的层级）
 ├── serialize.ts  read_document / search_nodes 的序列化与作用域工具
 ├── diagnostics.ts 写工具诊断接线
 ├── shared.ts     统一 re-export（handlers 用）
@@ -71,6 +72,8 @@ packages/ai-tools/src/
 扁平表让命令（按 id 定位）与序列化（天然 JSON）都简单，也让未来协作（按节点 id 合并）有落点。
 
 页面是 `rootIds` 中的 `page` 节点（`rootIds` 同时装页面与主组件，`getPages` 按类型过滤），携带 `x / y / width / height`（默认 1440×1024），可在无限画布上自由拖动；新建页面自动放到最右侧页面之右（间距 160）。画布同时渲染所有页面，子节点坐标相对父容器（页面或画板），渲染与命中检测按祖先链累加偏移。
+
+**页面分组**：`doc.pageGroups`（`{ id, name, color?, visible?, locked?, defaultPageSize? }` + 页面上的 `groupId`）只是逻辑归组，页面仍在 `rootIds`，分组不改变坐标系、整页缓存与组件区语义。`visible === false` 的分组跳过渲染、命中、标签与原型流向；`locked === true` 是**整组冻结**——组内页面与子节点不可编辑，`pageGroup.assignPages` 既拒绝移入也拒绝移出，`pageGroup.delete` 两种模式都要先解锁，报错一律指向分组而不是某个页面；`deletePages` 不允许把文档删到一个页面都不剩。这些规则都在命令层（`validatePageGroupCommand`）落地，GUI 与 MCP 走同一条路径。
 
 节点公共字段：`id / type / name / parentId / children / x / y / width / height / rotation / opacity / visible / locked / clip`。坐标相对父节点内容区左上角，旋转绕自身中心；`clip` 只对画板/组件/实例生效。
 
@@ -146,7 +149,7 @@ interface RenderBackend {
 - 缩放条提供两个适配入口：「适配」（编辑模式 = 活动页，拖动模式 = 全部，`⇧1`）与「查看全部」（任何时候都适配所有根节点——页面 + 组件区，不切模式、不改选区与活动页，`⇧2`）。
 - 活动页唯一：点击其它页面先切换再执行操作（含落笔绘图、左栏点其它页图层）；左栏页面行与画布共用同一活动页，切回编辑沿用上次活动页。
 - **切页即适配**：左栏点页面行、画布上点另一页、拖动模式单击页面都走同一条路——切活动页 + 该页铺满视口（padding 80，`pageFitViewport`）；点当前页不重复缩放。左栏行首小三角只控制图层列表的展开/折叠，不动视口。
-- `Esc` 分层退出：取消进行中的画布手势（拖动/缩放/绘制，什么都不提交）→ 关缩放菜单 → 取消行内编辑 → 取消改名 → 收尾钢笔草稿（≥2 锚点提交、1 个丢弃）→ 退出锚点编辑（保留选中）→ 清空选区 → 退出到拖动模式。`Esc` 在钢笔草稿期间是"结束并保留"，不是取消整条；撤销整条靠 `⌘Z`。
+- `Esc` 分层退出：取消进行中的画布手势（拖动/缩放/绘制，什么都不提交）→ 关缩放菜单 → 取消行内编辑 → 取消改名 → 收尾钢笔草稿（≥2 锚点提交、1 个丢弃）→ 退出锚点编辑（保留选中）→ 清空选区 → 退出到拖动模式。`Esc` 在钢笔草稿期间是"结束并保留"，不是取消整条；撤销整条靠 `⌘Z`。布局（面板开关）不在 `Esc` 链里。
 
 **命中与编辑**：
 
@@ -187,10 +190,16 @@ interface RenderBackend {
 
 ### 5.2 面板与快捷键（UI 层，非文档状态）
 
-- **左右面板常驻**：左栏（页面 / 组件 / 设计系统）与右侧检查器都不提供收起入口，窗口变窄也不自动收起；工具栏按"画布区"（两侧固定面板宽度之间）居中与收窄，窗口不足时靠平移 / 缩放应对。
-- **左栏 tab**：`页面 | 组件 | 设计系统`，默认停在页面；tab 不持久化。
+- **顶部模块（`TopBar.vue`，34px，固定）**：Home 标签 + 文档标签 + `＋`，右端是保存状态胶囊（点击保存）、更新胶囊、面板开关、演示与 `⋯` 菜单。标签显示脏点与外部改动点，中键关闭、可拖拽排序、溢出横向滚动；`⌘W` 关当前标签（Home 上等于关窗）、`⌘⇧T` 恢复最近关闭、`⌘1..9` 按顺序激活（Home 算第 1 个）。上限 10 个文档标签，超出只弹 toast。文件级动作（新建 / 打开 / 另存为 / 导出）全在 `⋯` 与 `⌘K`。MCP 连接状态与 agent 清单仍是画布上方的浮动胶囊（带浮层，塞不进 34px）。细节见内部规格「多标签工作台」（`docs/specs/multi-tab.md`）。
+- **工具竖条（`ToolRail.vue`）**：40px 浮动玻璃条，贴在左栏右侧 12px，自上而下是拖动 / 编辑模式与八个绘图工具；左栏收起时跟着左移。原来的顶部浮动工具栏胶囊与溢出收纳（`fitBar` / `hiddenGroups`）已移除。
+- **左右面板可收起**：左栏（页面 / 组件 / 设计系统 / 图标）与右侧检查器仍是浮动玻璃卡，边缘 6px 热区拖宽（左 220–480、右 200–420，默认 300 / 276）。宽度存 `localStorage` 的 `sqraft.panels.v1`，收起状态不跨启动。
+- **面板开关**（ADR-0041、内部规格「面板开关」`docs/specs/panel-toggle.md`）：顶栏「已保存」与「演示」之间的图标按钮、`⌘\` 与视图菜单同一个动作——收起 / 展开双侧面板；收起时按钮强调色 + 浅底，无文档时禁用。窗口级、不按标签记、不跨启动；`Esc` 不管布局，演示也不改动它。
+- **左栏 tab**（`页面 | 组件 | 设计系统 | 图标`）与右栏 tab（设计 / 原型）**按标签记忆**，随会话切换还原，不写盘。
+- **画布视口按标签记忆**：每标签记 `x / y / zoom`，首次激活走"切页即适配"，之后原样还原。始终只有一块 `CanvasView`，切标签重绑 `docStore` 并恢复视图。
 - **图层树**：所有有子元素的容器（画板 / 分组 / 组件 / 实例 / 插槽）都可折叠——单击整行 = 选中 + 切换折叠（`⇧` 多选只选中不切换），行首小三角展开时朝下、折叠时朝右；默认实例折叠、其它容器展开，状态存在 `ui.expandedLayers`（纯 UI，不进文档/撤销/磁盘），折叠不改变选区与画布选中框。
-- **页面面板**：页面列表可搜索（忽略大小写子串 + 命中片段高亮 + 「命中 / 总数」徽标），过滤不改变手风琴与展开状态；`⌘F` 从任意位置切到页面 tab 并聚焦搜索框（全局动作，已在框内则全选）。点页面行 = 切页 + 适配该页（再点当前页也会重新适配）；行首小三角单独控制该页图层的展开/折叠。
+- **页面面板**：页面列表可搜索（忽略大小写子串 + 命中片段高亮 + 「命中 / 总数」徽标），过滤不改变手风琴与展开状态；`⌘F` 从任意位置切到页面 tab 并聚焦搜索框（全局动作，已在框内则全选）。点页面行 = 切页 + 适配该页（再点当前页也会重新适配）；行首小三角单独控制该页图层的展开/折叠。同一个搜索框也过滤**当前展开页**的图层树：输入非空时忽略折叠、列出命中项及其祖先路径，`Enter` 选中第一个、`Esc` 清空；不跨页搜索。
+- **数字输入**：检查器的数值框接受四则运算（`+ - * / ( )` 与小数，忽略 `px` / `%` 后缀），`change` 时求值，失败保留原值并抖一下；在字段标签上左右拖动可调值（`⇧` 十倍步长，松手落一条命令）。不支持跨属性引用。
+- **`?` 速查**：浮层复用设置里快捷键面板的数据，只列当前上下文可用项（演示 / 文本编辑 / 普通编辑各一套）；`Esc` 或失焦关闭。
 - **设计系统面板**：按路径前缀分组列出 `DocState.tokens`（可折叠、可过滤）；颜色行用色块 + 完整路径 + hex（色块点开系统取色器），数字行给数值输入；**改值 / 新增 / 双击改名 / 删除都走命令**（`token.define` / `token.rename` / `token.delete`，可撤销，引用随动）。删除仍被引用的 Token 会先要求确认，确认后把引用冻结成当前取值的字面量，与删除包成同一条撤销——不做"删了就变洋红"的悬空引用；平时不统计引用数，只在这个确认动作里算一次。
 - **快捷键注册表**（`apps/desktop/src/renderer/shortcuts.ts`）：动作表 + 默认键位 + `localStorage` 覆盖（只存差异）+ 冲突校验 + 全局分发。tooltip、面板、画布全部从 `keyOf()` 读取，禁止硬编码键位文案（见 ADR-0011）。
 - **快捷键面板**是居中对话框（遮罩 + 对话框），点行就地录制；`Esc` / 点遮罩 / `⌘/` 关闭；冲突与浏览器保留键当场拒绝；「恢复默认」需 3 秒内二次确认。
@@ -209,7 +218,7 @@ interface RenderBackend {
 - 交叉轴 `stretch` 只作用于 `fixed` / `fill` 子项：`hug` 与文本自动尺寸必须保持内容尺寸，否则会与测量写回形成循环；
 - 明确不做：基线对齐、CSS grid、百分比尺寸。
 
-新建 `frame` / `component` 默认带自动布局：纵向、`gap 10`、四边 `padding 10`、尺寸 fixed（`defaultLayoutFor`）。默认只作用于新建入口（工具栏、AI `create_node`）；历史文档、由既有节点转成的组件、实例物化都不套默认布局。检查器保留“移除布局”，移除后子项保持当前几何。
+新建 `frame` / `component` 默认带自动布局：纵向、`gap 10`、四边 `padding 10`、尺寸 fixed（`defaultLayoutFor`）。默认只作用于新建入口（工具竖条 / `＋`、AI `create_node`）；历史文档、由既有节点转成的组件、实例物化都不套默认布局。检查器保留“移除布局”，移除后子项保持当前几何。
 
 求解发生在**事务末尾**：从受影响节点向上收集布局容器，自底向上各求解一次，几何写回作为内部 `node.update` 与用户命令共用同一个撤销条目。文档几何是唯一真源，没有 `layoutCache`。
 
@@ -221,6 +230,7 @@ interface RenderBackend {
 
 - **主组件**是文档根节点上的 `component` 节点（与页面平级，不属于任何页面；详见 ADR-0025），持有 `propertyDefs`（文本、布尔、实例替换三种属性）；组件里只能放实例，不能放组件。画布上先画页面、后画母版，母版永远浮在页面之上；新建母版排到「页面整体包围盒下方 + 间距」的组件区，从左往右一行；缩放到全部时组件区一起取景。绘制哪些根节点由 `rootDrawPlan` 决定：画布渲染画全部，**页面导出只取该页并跳过母版**（母版压在页面上也不会进 PNG）。
 - **组件面板**平铺列出全文档母版（不按页面分组）：单击 = 选中母版并飞行定位（不产实例），双击或行尾「+」= 在活动页插入实例（视口中心不落在活动页上时夹回页面内）；左栏页面树只有页面。
+- **图标面板**（`IconPanel.vue`，ADR-0051）：内置 Lucide（ISC，2177 个，24×24 线性），目录是仓库里的生成产物、按需加载。搜索匹配英文名 / Lucide 标签 / 约 190 个高频中文别名，另可按 13 个分类浏览与"最近使用"（本机 `localStorage`）。插入结构是 `icon/<name>` 的 frame + 一条描边 path：核心规定 `vector` 节点的框恒等于几何包围盒，frame 负责 24 网格，path 负责图形；点图形选中的是 path（直接改色），点空白选中的是 frame。点击插入到选中容器或视口中心，拖拽落在松手处；尺寸档 16/20/24/32/48（默认 24），描边 2，颜色默认字面量 `#111827`（可换 Token，严格 Token 模式不约束图标插入，与 `import_svg` 一致）。右键图标「替换图标…」原地换几何，位置 / 尺寸 / 颜色不变。
 - **实例**是物化子树：实例根带 `componentId / mainId / propValues / overrides`，子孙都是真实节点并带 `mainId`；子孙 id 由「实例 id + 母版节点身份键」确定性派生。实例可跨页引用。
 - **同步**：母版结构、样式、尺寸、名称变化后，按组件依赖拓扑序重建所有实例；嵌套组件先于外层；母版与实例同属一个撤销条目。展开是纯函数，不读时间/随机，不在执行期生成新 id。
 - **字段级覆盖**：编辑实例内部字段时，命令层按 `mainId` 逐字段比对母版，写入/清除 `NodeOverride`；`style` 可只覆盖子字段。实例根的尺寸与名称可覆盖，位置与可见性属于实例自身；自动布局容器内的几何覆盖不生效。
@@ -232,7 +242,7 @@ interface RenderBackend {
 
 ## 8. Token 系统
 
-- Token：`{ path: "color/primary" | "spacing/md", type: "color" | "number", value }` —— 单一取值，不引入模式/主题维度（见 ADR-0006）；
+- Token：`{ path: "color/primary" | "spacing/md", type: "color" | "number" | "gradient", values: { light, dark? } }` —— 颜色与渐变带两列取值，`dark` 缺省回退 `light`；数值 Token 只有 `light` 一列（ADR-0042）；
 - 节点存**引用**、使用时解析（ADR-0028）：
   - 颜色：`style.fill.token` / `style.stroke.token` / 阴影 `color.token`；
   - 数值：`fontSizeToken`、`lineHeightToken`、`letterSpacingToken`、`paragraphSpacingToken`、`strokeWidthToken`、逐角 `cornerRadiusTokens`、`layout.gapToken` / `crossGapToken` / 逐边 `paddingTokens`。
@@ -240,7 +250,9 @@ interface RenderBackend {
 - **改名是原子命令**（`token.rename from → to`）：一次 apply 内搬条目并重写所有节点的颜色引用**与数值引用**（style / layout），**同时改写实例覆盖表**（`instance.overrides[key].style` / `.layout`——它是另一份持久化差异，漏掉的话下一次组件同步会把旧路径写回克隆节点），只占一步撤销；源不存在或目标重名直接抛错，不做静默 no-op；
 - **删除**（`token.delete`，MCP 侧是 `delete_token` 的 `detach`）：有引用时先把引用冻结成当前取值的字面量再删（数值引用逐角/逐边只冻结对应项），仍是同一条撤销；实例覆盖由 `recordOverrides` 按克隆节点的新 style 重算，天然自愈；
 - **检查器**：颜色走填充/描边下拉；数值字段旁有 Token 按钮（`TokenLink`）打开 `TokenPicker`（只列数值 Token）。统一圆角/内边距的按钮一次绑四角/四边，分角/分边各自独立；手改字面量自动解绑对应槽位。
-- 导出：W3C DTCG 格式 JSON + 一键生成 CSS 变量；
+- **主题**：文档 `defaultTheme`（落盘、可撤销）+ 每标签 `ui.previewTheme`（不落盘、不进撤销栈）+ 页面 / 画板 `node.themeMode`（缺席即继承，就近祖先胜出；组件母版不带，实例跟渲染位置）。上下文在 `drawDocument` 的深度优先遍历里随递归下传，**禁止**逐节点向上找祖先；`themeOf()` 只服务检查器、诊断、`screenshot(format:"text")` 这类一次性查询。导出、缩略图、演示各按本表的「导出跟随什么」取主题（`docs/specs/token-themes.md` §9）；
+- **别名**：值可以是 `{ alias: "color/neutral/900" }`，严格同类型、逐模式独立、链深 ≤ 8，成环或超深写入即拒，读取层按断链处理（洋红 + `TOKEN_ALIAS_CYCLE`）。删除仍被别名的 Token 直接拒绝并列出引用者，`token.rename` 在同事务里重写别名目标；
+- **体检**：`audit_props`（只读盘点散落值）/ `replace_props`（批量归一，一次撤销步），工具数 40 → 42（`docs/specs/design-audit.md`）；
 - **Agent 纪律**：颜色与数值都可以引用 Token，也可以给字面量；两者同时出现时 Token 优先（ADR-0024）。
 
 ## 9. 文本与字体
@@ -268,7 +280,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 - 打开文件 = 载入快照 + 重放增量（确定性命令保证重放安全）；
 - 保存时若增量超过阈值则折叠为新快照；
 - 读取走快速路径（ADR-0033）：按中央目录取条目，图片（存储条目）是原缓冲区的零拷贝视图，`doc.json` 用原生 `DecompressionStream` 解压（不是 Worker，不受 CSP 限制），认不出的结构退回 `unzipSync`；
-- 保存一律**同步压缩**（`zipSync`，`fileio.ts`）：不依赖 Web Worker——打包版 CSP 不放行 `blob:`，fflate 异步 API 用的 blob worker 被拦后回调永不触发（保存曾因此静默挂死）。代价是文档很大时 UI 有可感知停顿：预检上限 300MB 兜住极端体积（超限弹窗并给出降体积建议），预估超 20MB 先 toast 预告再压缩；
+- 保存一律**同步压缩**（`zipSync`，`fileio.ts`）：不依赖 Web Worker——打包版 CSP 不放行 `blob:`，fflate 异步 API 用的 blob worker 被拦后回调永不触发（保存曾因此静默挂死）。代价是文档很大时 UI 有可感知停顿：预检上限 1GB 兜住极端体积（超限弹窗并给出降体积建议），预估超 20MB 先 toast 预告再压缩；
 - `formatVersion` 单调递增，读取端只向前兼容；**遇到比自己新的格式版本直接拒绝**并提示升级（ADR-0029），迁移走显式迁移函数、只在渲染层执行。
 
 ## 11. 存储层
@@ -291,6 +303,8 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 - 安全：只绑 `127.0.0.1`，拒绝带 `Origin` 的请求，`Host` 只接受本机；**无 token**——同机其他用户也能连，这是相对 Unix socket 的显式取舍；
 - 多客户端并存，所有工具调用进同一队列串行执行；单次调用 30s 超时；会话结束（`DELETE` / 过期）时排队中的调用直接丢弃；
 - **一次工具调用只执行一次**：渲染层的监听宿主登记在 `globalThis` 上，重复安装先摘掉旧监听，并按主进程分配的调用号去重（同号的重复投递静默丢弃）。dev 热更新会重新执行渲染层模块，少了这一层，旧实例的监听会和新实例一起处理同一条调用——`create_node` 会落两个节点（返回 id 之外多一个没有子节点的副本）；
+- **目标标签（`tabId`）**：除 `app_info` / `app_state` 外，所有工具都带必填 `tabId`，值取 `app_state` 的 `active.tabId`。渲染层在分派前校验：缺失、或不是当前活动标签（含已打开但未激活的标签、已关闭的 id）就整次调用报错、文档零改动——用户切过标签后，agent 拿着旧上下文继续写不会被静默落到"碰巧活动"的那份稿上。校验通过后这次调用钉住该标签：执行器、导入、导出、变更清单都绑在那一份 `DocStore` 上，中途再切标签也不会把写入带到别的文档（`import_svg` / 带图节点这类 `await` 期间尤其重要）；`screenshot` 依赖当前画布，切走后明确报错而不是截另一份稿；agent 报告写回所属标签，切回来时由 `activateTab` 恢复；
+- **参数契约**：执行器分派前按工具的 `input_schema` 校验，显式声明 `additionalProperties: false` 的层级出现未声明的键就整次调用失败——handler 不执行、不产生撤销步、文档零改动；错误点名键、路径（如 `effects[0].foo`）与该层可用参数，避免"返回 ok 但画布没动"。`oneOf` / `anyOf` 取最匹配的分支报错，没有 `additionalProperties` 的层级保持宽松；
 - 工具清单与执行器都在渲染进程（`@sqraft/ai-tools` 的唯一真源），主进程只转发；截图只取文档层画布，不含编辑器叠加层。
 
 **客户端配置写入**（ADR-0036）：配置面板可以勾选六个客户端，把名为 `sqraft` 的条目写进它们的用户级配置。每个客户端只有一条写路径：Claude Code / Codex 走官方非交互命令（显式 user scope），Cursor / VS Code / Zed / OpenCode 走文件 adapter（JSONC 用 `jsonc-parser` 做范围编辑，保留注释）。写前备份到 `userData/mcp-backups/`，同目录临时文件 + rename，写后回读校验、失败还原；只增删 `sqraft` 这一条，不碰其它服务器与注释。所有权清单 `userData/mcp-clients.json` 记录写过谁，端口漂移时只同步清单内条目。渲染层只传 client id，路径与命令由主进程按白名单解析。四态（已连接 / 已写入 / 未接入 / 未检测到）由会话 label、回读结果与 App/配置目录检测共同推导。OpenCode 的 CLI 没有 `remove`，因此整体走文件 adapter。
@@ -301,14 +315,14 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 
 **操作日志**：会话创建、`tools/list`、每次 `tools/call` 的耗时与错误都以 `[mcp]` 单行写终端（info/warn → stdout，error → stderr）并追加到 `app.getPath("logs")/sqraft.log`（macOS `~/Library/Logs/Sqraft/`），不经 `console`。同一份日志还有两种来源：主进程事件标 `[app]`（生命周期、文件类 IPC、对话框），渲染层上报标 `[renderer]`（快捷键分发、保存链路、未捕获错误）——渲染层拿不到文件系统，只经 `app:log` 白名单通道发"事件 + 字段"。参数只记摘要——长字符串截断、`data:image` 折叠成类型与体积，规则单点在 `src/main/mcp/log.ts`；落盘与轮转（10MB × 10 个文件）在 `src/main/log-file.ts`，写失败静默降级为仅终端。身份来自客户端 `initialize` 的 `clientInfo`（如 `c1 claude-code/2.1`）。排障用的端口与进程信息写在 `userData/mcp.json`（0600），那不是客户端发现机制。帮助菜单的「打开日志目录」直接定位到日志。
 
-工具清单（v1）：
+工具清单（v1）。除 `app_info` / `app_state` / `search_icons` 外，下表每个工具都要求 `tabId`（见上一条），参数按各自的 `input_schema` 校验：
 
 | 工具 | 读/写 | 说明 |
 |---|---|---|
 | `read_document` | 读 | 作用域读取：`scope=page`（默认，当前页）/ `subtree` / `document`，配 `depth`（默认 1）与 `limit`（默认 200 / 上限 1000）；`nodes` 是先序扁平数组（每条带相对 `depth`），被截断时 `truncated` + hint。组件母版是文档根：`document` 只给摘要，看内部用 `scope=subtree`（`includeComponentTrees` 已弃用） |
 | `search_nodes` | 读 | 按 `name` / `text` / `type` / `fillToken` / `strokeToken` / `componentId` 过滤（AND，至少一个），返回轻量命中行（id + 名称链 + 命中摘要），不返回子树与坐标 |
 | `get_selection` | 读 | 画布当前选区：`activePageId`（当前活动页，不代表选区所属页面）+ 每个选中节点的 id / 名字 / 类型 / 世界坐标 / 尺寸；空选区给 hint。改还是走显式 `nodeId` |
-| `get_tokens` | 读 | Token 集合与取值；没有 Token 时返回空表 |
+| `get_tokens` | 读 | Token 集合与取值（每条 `value` + `darkValue?`）；没有 Token 时返回空表 |
 | `define_token` | 写 | 新增/覆盖 Token（颜色接受 #hex 3/6/8 位、rgb/rgba；不能改类型） |
 | `rename_token` | 写 | 重命名 Token，fill / stroke / 阴影颜色引用随动 |
 | `delete_token` | 写 | 删除 Token。仍被节点引用时默认拒绝；`detach=true` 把引用冻结成当前取值的字面量再删（视觉不变，一条撤销） |
@@ -326,14 +340,16 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 | `inspect_layout` | 读 | 世界坐标、绝对定位、自动布局与 hug/fill 数据；同响应附 `diagnostics`（与写工具同一套规则） |
 | `export_as` | 读 | 页面或选区导出成数据：`format:"png"` 给 data URL（`scale` 1/2/4），`format:"svg"` 给源码；选区透明底，页面导出只画该页、不含根级母版；背景模糊与 angular/diamond 渐变节点会被栅格化并列进 `rasterized` |
 | `import_svg` | 写 | SVG 源码（≤5MB）导入成可编辑节点，包在一个 frame 里、一个撤销步；支持形状/路径/文本/本地 use/纯色与线性径向渐变；不支持的特性按元素栅格化并以图片节点落回原位，清单进 `rasterized` |
+| `search_icons` | 读 | 在 2177 个内置 Lucide 图标里搜索（英文名 / 标签 / 中文别名，可带分类与 limit）；不要求 `tabId`。返回名字与少量标签，插入用 `insert_icon` |
+| `insert_icon` | 写 | 按名字插入图标：`icon/<name>` 的 frame + 描边 path，可给 `pageId` / `parentId` / `size` / `x` / `y`；不认识的图标名返回先搜索的提示。一次调用一个撤销步 |
 | `screenshot` | 读 | 离屏重绘文档为 PNG（不含编辑器叠加层）；可选 `region` 只截文档坐标下的某块。`format="text"` 给纯文本替代视图：区域内节点的世界坐标、解析后的填充/描边颜色、文字与诊断（最多 200 个） |
-| `document.new` | 写 | 新建未命名空稿并切换过去 |
+| `app_state` | 读 | 工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部标签与上限。文档类工具的 `tabId` 从这里取；与活动标签不一致的调用直接报错。agent 不能切标签、开文档、关标签；活动标签是 Home 时，文档类工具（含 `screenshot`、`export_as`）返回错误并列出已打开的标签名（ADR-0041） |
 
-**画布反馈**：写工具执行期间，画布在 UI 叠加层给这次调用的改动画青色虚线框——只取最外层节点（建一棵子树只描根框），页面本身不描（整页虚线没有信息量），`delete_node` 改描父容器（父容器是页面时同样跳过）；调用结束 480ms 淡出。顶部胶囊同时显示「客户端 · 工具名」，跨页或改动在视口外时多一个跳转按钮（切页 + 飞行定位到改动包围盒；跨页切页按 `activatePage` 既有规则清空选区，不额外选中改动节点；一次调用跨多页时只指向第一处改动），调用结束后残留 5 秒再回落到连接数。只读工具与失败的写调用都不碰画布，后者不留下"刚改了…"的字样。状态住在非响应式的 `renderer/canvas/agent-activity.ts`，因此不进 `RenderBackend`、不进导出，也不进 `screenshot`。
+**画布反馈**：写工具执行期间，画布在 UI 叠加层给这次调用的改动画青色虚线框——只取最外层节点（建一棵子树只描根框），页面本身不描（整页虚线没有信息量），`delete_node` 改描父容器（父容器是页面时同样跳过）；调用结束 480ms 淡出。顶部模块右端的 agent 状态胶囊（保存状态左侧）同时显示「客户端 · 工具名」，跨页或改动在视口外时多一个跳转按钮（切页 + 飞行定位到改动包围盒；跨页切页按 `activatePage` 既有规则清空选区，不额外选中改动节点；一次调用跨多页时只指向第一处改动），调用结束后残留 5 秒再回落到连接数。只读工具与失败的写调用都不碰画布，后者不留下"刚改了…"的字样。状态住在非响应式的 `renderer/canvas/agent-activity.ts`，因此不进 `RenderBackend`、不进导出，也不进 `screenshot`。
 
 **撤销粒度**：一次工具调用里的多条命令通过 `DocStore.transact` 合并成单条撤销记录；事务失败时回滚，文档不会停在半成品状态。
 
-**写入诊断**：事务提交后对这次 `changed` 里的节点（`shallow`：只查节点自身；`changed` 已含每个被动到的节点，新建子树与布局回写都会逐个加进去）跑 `@sqraft/core` 的纯函数 `diagnose()`（`ZERO_SIZE` / `TEXT_NO_FILL` / `TEXT_OVERFLOW` / `TOKEN_MISSING` / `OUTSIDE_PARENT`），非空时并进同一响应（每调用最多扫 2000 节点、报 20 条）。只警告、不回滚、不新建撤销步；文本度量由渲染层注入。`initialize` 的 `instructions` 承载跨工具的工作规则（先搜索再读取、处理诊断、无视觉用文本视图、优先用自动布局表达结构）。
+**写入诊断**：事务提交后对这次 `changed` 里的节点（`shallow`：只查节点自身；`changed` 已含每个被动到的节点，新建子树与布局回写都会逐个加进去）跑 `@sqraft/core` 的纯函数 `diagnose()`（`ZERO_SIZE` / `TEXT_NO_FILL` / `TEXT_OVERFLOW` / `TOKEN_MISSING` / `OUTSIDE_PARENT`），非空时并进同一响应（每调用最多扫 2000 节点、报 20 条）。只警告、不回滚、不新建撤销步；文本度量由渲染层注入。`initialize` 的 `instructions` 承载跨工具的工作规则（先 `app_state` 取 `tabId`、先搜索再读取、处理诊断、无视觉用文本视图、优先用自动布局表达结构）。
 
 **布局建议**：写工具的返回体还可能在诊断之外带 `layoutHints`——不是诊断，不阻塞、不改文档。判断条件是某个**没有自动布局**的 frame/component，其全部子项（≥3、都可见、非矢量插画、非 fill）沿一条轴线等距排开、交叉轴对齐且都在容器内；此时给出可直接传给 `update_node` 的 `suggested`（direction / gap / padding / crossAlign），按它加上布局后求解结果与当前摆放一致。只在父容器本身也被这次调用改动（新建子项、换父级、`arrange_nodes` 对齐/分布）时出现，单独改子项内容不会重复提醒；`import_svg` 的产物是插画，不提示。
 
@@ -371,13 +387,14 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 
 - **进程**：主进程（MCP 宿主、文件 IO、窗口/菜单/生命周期）＋ 渲染进程（文档真源、命令层、渲染器、AI 工具执行器）＋ preload（白名单桥）。主进程不持有 `DocState`。
 - **IPC**：通道名与请求/响应类型集中在 `shared/ipc`，preload 只暴露 `window.sqraft` 一个对象；渲染层拿不到 `require` 与任意 IPC。安全基线见 ADR-0019。
-- **文件**：主进程负责系统对话框、字节搬运、原子写与 mtime 比对；`.sqraft` 的序列化/解析/迁移只在渲染层。全手动保存，无自动写回、无崩溃恢复。
-- **窗口**：单窗口两态（欢迎页 / 一个文档）；**每次启动把窗口铺满它上次所在那块屏的工作区**（不是 macOS 全屏模式，菜单栏与 Dock 仍在）；`⌘W` 关闭文档回欢迎页，`⌘Q` 退出；单实例转发打开请求；窗口位置与最近列表存 `userData/preferences.json`。macOS 用 `hiddenInset` 标题栏（左上红绿灯 + 58px 留白 + 拖拽条）；Windows 用系统默认标题栏、菜单栏常显，应用内不留那段留白（ADR-0033）。快捷键在 Windows 上显示为 `Ctrl+Shift+Z` 形式，内部存储仍是同一套规范串。
-- **欢迎页**：以 MCP 接入为主位——服务状态（监听中 / 在线会话数）、能力一行（工具数动态取自 `@sqraft/ai-tools`）、可复制的接入片段（Claude Code / OpenCode / Cursor / 通用），然后才是新建/打开与最近 4 条。三态（未启动 / 等待接入 / 已连接）只改状态行与主按钮，见 ADR-0021 与 ADR-0026。
+- **文件**：主进程负责系统对话框、字节搬运、原子写与 mtime 比对；`.sqraft` 的序列化/解析/迁移只在渲染层。全手动保存，无自动写回、无崩溃恢复。另存为在写盘**之前**比对其它标签已占用的路径（`samePath`，macOS / Windows 忽略大小写）：命中就返回 `conflict`、不改文件，避免两个标签指向同一份稿、互相覆盖。
+- **窗口**：单窗口多标签（Home + 文档标签，ADR-0041）；**每次启动把窗口铺满它上次所在那块屏的工作区**（不是 macOS 全屏模式，菜单栏与 Dock 仍在）；`⌘W` 关闭当前标签、在 Home 上等于关窗，`⌘Q` 退出；多个脏标签时关窗/退出用一个聚合对话框（保存全部 / 全部不保存 / 取消），`CloseGuard` 的上报是 `{ anyDirty, activeName, activeDirty }`；单实例转发打开请求；窗口位置与最近列表存 `userData/preferences.json`。macOS 用 `hiddenInset` 标题栏（左上红绿灯 + 58px 留白 + 拖拽条）；Windows 用系统默认标题栏、菜单栏常显，应用内不留那段留白（ADR-0033），顶部模块在 Windows 上直接从 12px 起。快捷键在 Windows 上显示为 `Ctrl+Shift+Z` 形式，内部存储仍是同一套规范串。
+- **欢迎页（Home 标签）**：常驻标签栏第 1 位、不可关闭（ADR-0041）；一张居中的玻璃卡分左右两栏。左栏是文档入口——品牌、新建 / 打开（带快捷键提示）、**最近 6 条（3×2，带当前活动页封面与相对时间，按文件修改时间排序，可两步清空）**、三个示例卡；右栏是 agent 接入——服务状态（监听中 / 在线会话数）、工具数、可复制的 endpoint、已检测客户端、三条提示词（未接入时作为「接入后可以这样用」的预览，复制始终可用）与设置深层链接。封面在保存 / 打开时由渲染层画成 480×300，主进程按「路径 + mtime」缓存在 `userData/thumbnails/`，旧文件打开后补一张，外部改过或已被移动的文件显示占位 / 置灰。三态（未启动 / 等待接入 / 已连接）见 ADR-0021 与 ADR-0026。
+- **出网**（ADR-0050）：主进程的外网请求只有两条实现路径——`main/net/client.ts`（`net.request`，Chromium 栈，跟随系统代理 / `setProxy`）与 `main/image-cache.ts`（同样是 `net.request`，带逐跳主机校验）。主进程全局 `fetch` 是 Node/undici，**不经过任何代理设置**，0.1.3 起更新器已从 `fetch` 迁走；新增出网点不要再用全局 `fetch`。代理是 `session.defaultSession.setProxy()` 的一处配置（设置 → 网络：跟随系统 / 直连 / 手动 http·https·socks5，环境变量仅作最低优先级），改设置立即生效（代理规则变化会断开在途请求，只改凭据 / 绕过列表不打断）、绝不自动回退；密码用 `safeStorage` 加密后存 `preferences.json` 的 `network` 段，`login` 事件只应答配置里的那台代理；系统代理由 `net/system-proxy.ts` 只读探测（Windows WinINET 注册表 / macOS `scutil --proxy`），仅用于界面展示。
 - **菜单与快捷键**：系统级动作走菜单 role；文档编辑类动作仍由渲染层注册表独占，菜单点击只发送同一个动作 id（ADR-0011 的桌面补充）。
 - **MCP**：主进程协议层 + 本机 Streamable HTTP（`127.0.0.1:<port>`），详见 ADR-0026 与 §12。
-- **更新**（ADR-0029 / ADR-0033）：主进程负责检查（`releases/latest/download/latest.json`）：启动后 5 秒查一次，运行期每 4 小时轮询、系统唤醒后补查，两次自动检查之间至少隔 4 小时（`CHECK_MIN_INTERVAL_MS`，`lastCheckAt` 只在成功检查后写）；就绪后轮询停链，手动「帮助 → 检查更新…」不受限制。设置里可关闭自动下载（`update.autoDownload`，关闭后只提示、走 `available`）；自动下载会等窗口失焦再开始（最多 30 分钟，期间状态为 `waiting`），7 天提醒同样等失焦再弹。macOS arm64 会下载 zip 并校验 sha256、退出时用 detached 脚本替换 `.app`；备份 + 启动标记（60 秒）构成回滚：新版本没跑起来就换回旧包。Windows **只提示**：版本更新时状态置为 `available`，界面给「前往下载」打开 Releases 页面，不下载、不安装。渲染层只显示状态、触发重启或打开下载页，不碰文件系统。只承诺 macOS arm64 的就地更新（macOS 包自 2026-11 起用 Developer ID 签名并通过 Apple 公证，见 ADR-0034；替换脚本落位前校验新包签名与 Team）；只读位置（dmg 挂载点）提前拒绝。
-- **打包**（ADR-0033）：electron-builder，`appId com.yjsoft.sqraft`；asar 打包，没有需要放到 asar 外的可执行文件。macOS 出 arm64 的 dmg + zip（zip 供自动更新）；Windows 出 x64 的 NSIS 安装器（`Sqraft-Setup-<version>.exe`，per-user、可改目录、四语安装器、关联 `.sqraft`、卸载保留用户数据）。Windows 包必须在 Windows 机器上构建（`pnpm dist` 按宿主平台出包，不交叉构建），`release/` 是上传前的唯一产物收件箱。`verify-pack` 同时支持 `.app` 与 `win-unpacked` 两种布局。
+- **更新**（ADR-0029 / ADR-0033 / ADR-0049）：主进程负责检查（`releases/latest/download/latest.json`）：启动后 5 秒尝试查一次（受同一个 4 小时闸门约束，距上次成功不足 4 小时会跳过），运行期每 4 小时轮询、系统唤醒后补查，两次自动检查之间至少隔 4 小时（`CHECK_MIN_INTERVAL_MS`，`lastCheckAt` 只在成功检查后写）；就绪后轮询停链，手动「帮助 → 检查更新…」不受限制。设置里可关闭自动下载（`update.autoDownload`，关闭后只提示、走 `available`）；自动下载会等窗口失焦再开始（最多 30 分钟，期间状态为 `waiting`），7 天提醒同样等失焦再弹。macOS 会按 `process.arch` 下载对应架构的 zip（arm64 / x64）并校验 sha256、退出时用 detached 脚本替换 `.app`；备份 + 启动标记（60 秒）构成回滚：新版本没跑起来就换回旧包。Windows **只提示**：版本更新时状态置为 `available`，界面给「前往下载」打开 Releases 页面，不下载、不安装。清单可选 `minOS`（如 `"12.0"`）：0.1.2 起在可安装平台比较当前 macOS 版本，低于它或读不到系统版本时状态为 `incompatible`、不下载，界面提示并要求升级系统；此时「前往下载」打开 Releases 列表而不是 `/latest`（ADR-0049）。渲染层只显示状态、触发重启或打开下载页，不碰文件系统；`ready` / `available` / `incompatible` 时在顶栏下方显示非模态更新横幅（下载中不提示），关闭按版本记住（`update.bannerDismissedVersion`），工具栏胶囊保留。只承诺 macOS arm64 / x64 的同架构就地更新；清单里没有当前架构的包时退化为「只提示、手动下载」（macOS 包自 2026-11 起用 Developer ID 签名并通过 Apple 公证，见 ADR-0034；替换脚本落位前校验新包签名与 Team）；只读位置（dmg 挂载点）提前拒绝。
+- **打包**（ADR-0033）：electron-builder，`appId com.yjsoft.sqraft`；asar 打包，没有需要放到 asar 外的可执行文件。macOS 出 arm64 与 x64 各一套 dmg + zip（zip 供自动更新，命名为 `Sqraft-<version>-macos-<arch>.dmg|zip`）；Windows 出 x64 的 NSIS 安装器（`Sqraft-<version>-windows-x64-setup.exe`，per-user、可改目录、四语安装器、关联 `.sqraft`、卸载保留用户数据）。Windows 包必须在 Windows 机器上构建（`pnpm dist` 按宿主平台出包，不交叉构建），`release/` 是上传前的唯一产物收件箱。`verify-pack` 同时支持 `.app` 与 `win-unpacked` 两种布局。Electron 运行时由 electron-builder 自己按架构下载（ADR-0046 删掉了 `electronDist` 复用），源固定为 `electronDownload.mirror` 的 npmmirror——默认的 github.com 在国内不可达，首次出包会卡在下载阶段。
 - **构建期防护**（ADR-0030）：三个入口都 esbuild 压缩、不生成 sourcemap；`dependencies` 必须为空（渲染层与主进程的依赖全在构建期 bundle 进去，成品不含 `node_modules`）；`afterPack` 翻转 Electron fuse（禁 `RunAsNode` / `NODE_OPTIONS` / 调试参数，只允许从 asar 加载）。`scripts/verify-pack.mjs` 在发版链路里断言以上全部成立，不成立就中止。`.sqraft` 仍是明文 zip。
 - **版本与标识**：版本号唯一真源是 `apps/desktop/package.json`（手动修改；`pnpm release` 只读、不接受版本参数）；发版的硬门槛是 `docs/releases/vX.md` 存在且非空，脚本不检查本地分支、工作区或 tag，`latest.json` 也不记录 commit；`appId` 沿用 `com.yjsoft.sqraft`——0.0.2 起已对外使用，改名会让已装用户被 macOS 当成另一个应用，因此保持不变。
 - **界面语言**（ADR-0031）：`zh-CN` / `en-US` / `ja-JP` / `ko-KR`，`auto` 跟随系统（`zh*` / `ja*` / `ko*`，其余英文）+ 设置面板手动覆盖；主进程与渲染层共用 `src/shared/i18n` 的类型化字典，界面文案一律走 `t()`；界面与新建文本按语言切换 CJK 字体栈，日文换行带轻量禁则；日志、MCP 工具描述、README/docs 与更新说明不在本地化范围。核心对用户可触发的错误抛 `AppError`，界面按 code 翻译。

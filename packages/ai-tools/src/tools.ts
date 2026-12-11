@@ -3,6 +3,7 @@
  * 执行器在 handlers/ 下按工具名分派；两边要一起改。
  */
 import { NODE_TYPES } from "@sqraft/core";
+import { ICON_CATEGORY_IDS } from "./icon-categories";
 
 
 /** search_nodes 的 type 过滤白名单：直接取 core 的运行时类型表，新增类型不会漏。 */
@@ -89,7 +90,7 @@ const STYLE_SCHEMA: Record<string, unknown> = {
   truncate: { type: "boolean" },
   effects: {
     description:
-      "节点效果列表，从下到上依次施加：投影 drop-shadow、内阴影 inner-shadow、图层模糊 layer-blur、背景模糊 backdrop-blur。传 [] 清空。阴影颜色只能用 fillToken 引用 Token（禁止字面量）。",
+      "节点效果列表，从下到上依次施加：投影 drop-shadow、内阴影 inner-shadow、图层模糊 layer-blur、背景模糊 backdrop-blur。传 [] 清空。阴影颜色优先用 fillToken 引用 Token，也可以给 color 字面量。",
     type: "array",
     items: {
       oneOf: [
@@ -102,9 +103,10 @@ const STYLE_SCHEMA: Record<string, unknown> = {
             y: { type: "number", description: "偏移 Y（文档单位）" },
             blur: { type: "number", description: "模糊半径（文档单位，≥0）" },
             spread: { type: "number", description: "扩散（文档单位，可为负）" },
-            fillToken: { type: "string", description: "阴影颜色的 Token 名，如 color/shadow" },
+            fillToken: { type: "string", description: "阴影颜色的 Token 名，如 color/shadow；与 color 二选一，Token 优先" },
+            color: { type: "string", description: "阴影颜色的字面量，如 #1a1a1a；与 fillToken 二选一" },
           },
-          required: ["type", "fillToken"],
+          required: ["type"],
           additionalProperties: false,
         },
         {
@@ -133,6 +135,12 @@ const NODE_SCHEMA: Record<string, unknown> = {
   visible: { type: "boolean" },
   locked: { type: "boolean" },
   clip: { type: "boolean", description: "仅 frame/component：裁剪子节点" },
+  themeMode: {
+    type: ["string", "null"],
+    enum: ["light", "dark", null],
+    description:
+      "主题覆盖（仅 page / frame）：light / dark 覆盖文档默认主题，null 删除覆盖、回到继承。其它节点类型会被拒绝",
+  },
   layoutSizingW: { type: "string", enum: ["fixed", "hug", "fill"] },
   layoutSizingH: { type: "string", enum: ["fixed", "hug", "fill"] },
   layoutMinW: { type: "number" },
@@ -282,7 +290,7 @@ export interface ToolDefinition {
   readonly?: boolean;
 }
 
-export const tools: ToolDefinition[] = [
+const rawTools: ToolDefinition[] = [
   {
     name: "read_document",
     description:
@@ -297,6 +305,7 @@ export const tools: ToolDefinition[] = [
           description: "page=读一个页面（默认）；subtree=读任意节点子树；document=只给页面与组件摘要",
         },
         pageId: { type: "string", description: "scope=page 时读哪个页面，缺省为当前活动页" },
+        groupId: { type: "string", description: "scope=document 时按页面分组过滤页面摘要" },
         subtreeId: { type: "string", description: "scope=subtree 时的根节点 id（含自身）" },
         depth: {
           type: "number",
@@ -332,6 +341,7 @@ export const tools: ToolDefinition[] = [
         strokeToken: { type: "string", description: "描边 Token 的完整 path，精确匹配" },
         componentId: { type: "string", description: "实例引用的母版 id，或母版自身的节点 id" },
         pageId: { type: "string", description: "只在某个页面里搜；缺省搜所有页面 + 组件母版" },
+        groupId: { type: "string", description: "只在某个页面分组内的页面里搜（与 pageId 二选一）" },
         includeHidden: { type: "boolean", description: "是否包含 visible:false 的节点，默认 false" },
         limit: { type: "number", description: "最多返回多少条命中，1–200，默认 20；越界夹紧" },
       },
@@ -397,14 +407,14 @@ export const tools: ToolDefinition[] = [
   {
     name: "get_tokens",
     description:
-      "读取设计 Token 集合与取值；没有 Token 时返回空表。样式可以引用 Token（fillToken / strokeToken），也可以直接给 fill / stroke 字面量。",
+      "读取设计 Token 集合与取值；没有 Token 时返回空表。每项是 { path, type, value, darkValue? }：value 是浅色列，darkValue 是深色列（缺省回退浅色）。颜色 / 渐变可以带两列，数值只有一列。value 形如 { alias: \"color/base\" } 时表示这是一个指向同类型 Token 的别名。样式可以引用 Token（fillToken / strokeToken），也可以直接给 fill / stroke 字面量。",
     readonly: true,
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
     name: "define_token",
     description:
-      "新增或覆盖一个设计 Token。path 形如 color/primary、spacing/md（至少含一个 /，不能有空格或空段）；type=color 时 value 接受 #hex（3/6/8 位）、rgb() / rgba()（带 alpha 也可用 8 位 hex），type=number 时接受有限数值，type=gradient 时 value 传 { type: \"linear\" | \"radial\" | \"angular\" | \"diamond\", from, to, focus?, stops }（坐标相对节点包围盒 0–1，2–16 个色标，色标颜色可引用颜色 Token）。已存在的同类型路径覆盖取值（可撤销）；不能把已有 Token 改成另一种类型。数值 Token 可被 fontSizeToken / lineHeightToken / letterSpacingToken / paragraphSpacingToken / strokeWidthToken / cornerRadiusTokens / gapToken / crossGapToken / paddingTokens 引用；颜色与渐变 Token 可被 fillToken / strokeToken 引用。严格模式下渐变 Token 的色标必须引用颜色 Token。",
+      "新增或覆盖一个设计 Token。path 形如 color/primary、spacing/md（至少含一个 /，不能有空格或空段）；type=color 时 value 接受 #hex（3/6/8 位）、rgb() / rgba()（带 alpha 也可用 8 位 hex），type=number 时接受有限数值，type=gradient 时 value 传 { type: \"linear\" | \"radial\" | \"angular\" | \"diamond\", from, to, focus?, stops }（坐标相对节点包围盒 0–1，2–16 个色标，色标颜色可引用颜色 Token）。颜色与渐变可以再给可选的 darkValue 作为深色列（格式同 value），数值 Token 只有一列、给 darkValue 会被拒绝。已存在的同类型路径覆盖取值（可撤销），只给 value 时保留原来的深色列，传 darkValue: null 可清掉；不能把已有 Token 改成另一种类型。数值 Token 可被 fontSizeToken / lineHeightToken / letterSpacingToken / paragraphSpacingToken / strokeWidthToken / cornerRadiusTokens / gapToken / crossGapToken / paddingTokens 引用；颜色与渐变 Token 可被 fillToken / strokeToken 引用。严格模式下渐变 Token 的色标必须引用颜色 Token。",
     input_schema: {
       type: "object",
       properties: {
@@ -414,8 +424,70 @@ export const tools: ToolDefinition[] = [
           description: "color 传字符串，number 传数字，gradient 传 { type, from, to, focus?, stops }",
           oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }],
         },
+        darkValue: {
+          description:
+            "可选：深色列的取值，格式同 value；缺省即与 value 同值。数值 Token 不支持（会报 TOKEN_MODE_UNSUPPORTED），传 null 清掉已有的深色列",
+          oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }, { type: "null" }],
+        },
       },
       required: ["path", "type", "value"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "audit_props",
+    description:
+      "盘点散落值（只读）：按属性列出不重复取值、出现次数与样本节点。scope=document 覆盖全部页面与组件母版，page 只到该页子树，subtree 只到某个节点子树。props 白名单：fill / stroke / fontSize / lineHeight / letterSpacing / paragraphSpacing / strokeWidth / cornerRadius / gap / padding（缺省全给；文字颜色就是 fill）。每组的 value 是规范化后的取值（颜色小写 #rrggbb），tokenRefs 非空表示这组已经绑在 Token 上、tokenRefs 为空才是真正的散落值。groupNear=true 时对颜色额外给 near 分组（OKLab ΔE 2 以内）。不盘点渐变与特效颜色。",
+    readonly: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["document", "page", "subtree"], description: "缺省 document" },
+        pageId: { type: "string", description: "scope=page 时的页面 id" },
+        subtreeId: { type: "string", description: "scope=subtree 时的节点 id" },
+        props: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["fill", "stroke", "fontSize", "lineHeight", "letterSpacing", "paragraphSpacing", "strokeWidth", "cornerRadius", "gap", "padding"],
+          },
+          description: "要盘点的属性；缺省全给",
+        },
+        groupNear: { type: "boolean", description: "对颜色做近似分组（只报告，不合并）" },
+        includeHidden: { type: "boolean", description: "连隐藏节点一起盘点，缺省 false" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "replace_props",
+    description:
+      "把散落值批量归一到 Token（或改成另一个字面量）。replacements 的每一项是 { prop, from, to }：from / to 都可以是字面量或 { token: \"color/primary\" }。目标 Token 必须已存在（先用 define_token），且类型要匹配（颜色属性配 color Token，数值属性配 number Token）。只改纯色 fill / stroke 与数值属性（含逐角 / 逐边的未绑定项）；渐变、特效颜色、已绑 Token 的节点（除非 from 就是那条 Token）跳过并在 skipped 里按原因计数。严格模式下 to 必须是 Token。整次调用一个撤销步。",
+    input_schema: {
+      type: "object",
+      properties: {
+        scope: { type: "string", enum: ["document", "page", "subtree"], description: "缺省 document" },
+        pageId: { type: "string", description: "scope=page 时的页面 id" },
+        subtreeId: { type: "string", description: "scope=subtree 时的节点 id" },
+        replacements: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            properties: {
+              prop: {
+                type: "string",
+                enum: ["fill", "stroke", "fontSize", "lineHeight", "letterSpacing", "paragraphSpacing", "strokeWidth", "cornerRadius", "gap", "padding"],
+              },
+              from: { description: "要替换的原值：字面量或 { token }", oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }] },
+              to: { description: "目标值：字面量或 { token }（严格模式下只接受 Token）", oneOf: [{ type: "string" }, { type: "number" }, { type: "object" }] },
+            },
+            required: ["prop", "from", "to"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["replacements"],
       additionalProperties: false,
     },
   },
@@ -460,9 +532,90 @@ export const tools: ToolDefinition[] = [
         name: { type: "string", description: "页面名；省略自动编号" },
         x: { type: "number", description: "省略时放在最右侧页面之右" },
         y: { type: "number", description: "省略时与最上方页面对齐" },
-        width: { type: "number", description: "默认 1440" },
+        width: { type: "number", description: "默认 1440（若指定 groupId 且分组配置了 defaultPageSize 则优先用分组默认尺寸）" },
         height: { type: "number", description: "默认 1024" },
+        groupId: { type: "string", description: "可选：把新建页面归入指定分组，并排在该分组最右侧" },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_page_group",
+    description:
+      "创建一个页面分组（用于按版本如 v1.0.0、设备端如 iPad 等逻辑归组画板）。可选通过 pageIds 同时归入一批已有页面；一次调用 = 一个撤销步。",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "分组名称，如 v1.0.0 或 iPad；省略自动编号" },
+        color: { type: "string", description: "可选标签色（CSS 颜色字符串）" },
+        visible: { type: "boolean", description: "是否可见，默认 true；false 时组内页面不渲染也不参与命中" },
+        locked: { type: "boolean", description: "是否锁定，默认 false；true 时禁止编辑组内页面（适合版本归档）" },
+        defaultPageSize: {
+          type: "object",
+          description: "组内新建页面的默认尺寸，如 { width: 1024, height: 1366 }",
+          properties: { width: { type: "number" }, height: { type: "number" } },
+          required: ["width", "height"],
+          additionalProperties: false,
+        },
+        pageIds: { type: "array", items: { type: "string" }, description: "可选：建组时一并归入的页面 id 列表" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_page_group",
+    description:
+      "修改页面分组的名称、标签色、显隐（visible）、锁定（locked）或默认画板尺寸（defaultPageSize）。",
+    input_schema: {
+      type: "object",
+      properties: {
+        groupId: { type: "string", description: "分组 id" },
+        name: { type: "string", description: "新名称" },
+        color: { type: ["string", "null"], description: "新标签色；传 null 或空串清除" },
+        visible: { type: "boolean", description: "是否可见" },
+        locked: { type: "boolean", description: "是否锁定" },
+        defaultPageSize: {
+          oneOf: [
+            { type: "null" },
+            {
+              type: "object",
+              properties: { width: { type: "number" }, height: { type: "number" } },
+              required: ["width", "height"],
+              additionalProperties: false,
+            },
+          ],
+          description: "默认页面尺寸；传 null 清除",
+        },
+      },
+      required: ["groupId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_page_group",
+    description:
+      "删除页面分组：mode=ungroup（默认）仅解散分组并保留组内页面；mode=deletePages 连同组内页面一并删除。已锁定分组需先解锁。",
+    input_schema: {
+      type: "object",
+      properties: {
+        groupId: { type: "string", description: "分组 id" },
+        mode: { type: "string", enum: ["ungroup", "deletePages"], description: "ungroup=仅解散（默认）；deletePages=连同页面删除" },
+      },
+      required: ["groupId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "assign_pages_to_group",
+    description:
+      "将若干页面移入指定分组，或移出到未分组（groupId=null）。",
+    input_schema: {
+      type: "object",
+      properties: {
+        pageIds: { type: "array", items: { type: "string" }, minItems: 1, description: "页面 id 列表" },
+        groupId: { type: ["string", "null"], description: "目标分组 id；传 null 移出到未分组" },
+      },
+      required: ["pageIds", "groupId"],
       additionalProperties: false,
     },
   },
@@ -854,6 +1007,11 @@ export const tools: ToolDefinition[] = [
         pageId: { type: "string", description: "页面 id；省略时用当前活动页" },
         nodeIds: { type: "array", items: { type: "string" }, description: "要导出的节点（透明背景）" },
         scale: { type: "number", enum: [1, 2, 4], description: "只对 png 有效，默认 2" },
+        theme: {
+          type: "string",
+          enum: ["light", "dark"],
+          description: "主题：省略即跟随画布当前生效主题（含编辑器预览）；画板自身的 themeMode 始终优先于它",
+        },
       },
       required: ["format"],
       additionalProperties: false,
@@ -872,6 +1030,44 @@ export const tools: ToolDefinition[] = [
         y: { type: "number", description: "页面坐标系里的落点 y；省略时居中" },
       },
       required: ["svg"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "search_icons",
+    description:
+      "在内置的 Lucide 图标库里搜索（约 2000 个，24×24 线性图标，无需联网）。query 支持英文名、英文标签和常用中文别名（如「设置」「搜索」「返回」）；category 可按分类过滤。返回最多 100 个图标名，插入时用 insert_icon 并传 name。",
+    readonly: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "关键词：英文图标名 / 标签 / 中文别名" },
+        category: {
+          type: "string",
+          enum: [...ICON_CATEGORY_IDS],
+          description: "可选分类过滤",
+        },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "返回数量上限，默认 40" },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "insert_icon",
+    description:
+      "把一个 Lucide 图标插入文档：生成一个 24 网格的 frame + 一条描边路径（描边 2、默认颜色 #111827），可继续用 update_node 改颜色或绑 Token。给 parentId 时插进该容器（自动布局容器会排在末尾），否则插到 pageId 页面中心；x/y 是相对父容器的左上角坐标。不认识的图标名会报错，先用 search_icons 查。一次调用一个撤销步。",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Lucide 图标名，如 search / arrow-left / settings" },
+        size: { type: "integer", minimum: 8, maximum: 256, description: "边长，默认 24" },
+        pageId: { type: "string", description: "目标页面 id；省略时用当前活动页" },
+        parentId: { type: "string", description: "父容器 id（frame / component）；省略时放到页面上" },
+        x: { type: "number", description: "相对父容器左上角的 x；省略时居中" },
+        y: { type: "number", description: "相对父容器左上角的 y；省略时居中" },
+      },
+      required: ["name"],
       additionalProperties: false,
     },
   },
@@ -900,13 +1096,68 @@ export const tools: ToolDefinition[] = [
           required: ["x", "y", "width", "height"],
           additionalProperties: false,
         },
+        theme: {
+          type: "string",
+          enum: ["light", "dark"],
+          description: "主题：省略即跟随画布当前生效主题（含编辑器预览）；text 视图逐节点按画板主题解析",
+        },
       },
       additionalProperties: false,
     },
   },
   {
-    name: "document.new",
-    description: "新建一份未命名空稿并切换过去。",
+    name: "app_state",
+    description:
+      "当前工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部打开的标签与上限。每个文档类工具都必须带 tabId（取这里的 active.tabId）：与活动标签不一致的调用直接报错，agent 不能切换或关闭标签。活动标签是 Home 时，文档类工具会报错。",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
+
+/** `app_info` / `app_state` 不作用于某一份文档，不需要 tabId。 */
+const TAB_FREE_TOOLS = new Set(["app_info", "app_state", "search_icons"]);
+
+/**
+ * 所有文档类工具的第一个参数：目标标签 id。
+ *
+ * 渲染层宿主在分派前校验它必须等于当前活动标签（ADR-0041）：用户切过标签后，
+ * agent 拿着旧上下文继续写会被明确拒绝，而不是落到"碰巧是活动标签"的文档上。
+ */
+const TAB_ID_SCHEMA = {
+  type: "string",
+  description:
+    "目标标签 id，取 app_state 的 active.tabId。必须等于当前活动标签：不一致时调用直接报错，工具不会替你切换标签。",
+};
+
+/**
+ * `tabId` 统一在这里注入，而不是在 30 多个 schema 里各写一遍：
+ * MCP `tools/list` 与 OpenAI 兼容导出都从这份数组派生，改一处两边同步。
+ */
+export const tools: ToolDefinition[] = rawTools.map((tool) => {
+  if (TAB_FREE_TOOLS.has(tool.name)) return tool;
+  const schema = tool.input_schema;
+  const properties = (schema.properties as Record<string, unknown> | undefined) ?? {};
+  const required = Array.isArray(schema.required) ? (schema.required as string[]) : [];
+  return {
+    ...tool,
+    // tabId 放首位：参数被折叠时最显眼，agent 也不容易漏
+    input_schema: {
+      ...schema,
+      properties: { tabId: TAB_ID_SCHEMA, ...properties },
+      required: ["tabId", ...required],
+    },
+  };
+});
+
+/** 作用于某一份文档的工具：Home 上不可用，调用必须带 tabId。 */
+const TAB_REQUIRED_TOOLS: ReadonlySet<string> = new Set(
+  tools.filter((tool) => !TAB_FREE_TOOLS.has(tool.name)).map((tool) => tool.name),
+);
+
+/**
+ * 这个工具是否作用于某一份文档（Home 上拒绝、调用必须带 `tabId`）。
+ *
+ * 未知工具返回 false：让执行器照旧报「未知工具」，不要抢在参数校验之前。
+ */
+export function requiresTabId(name: string): boolean {
+  return TAB_REQUIRED_TOOLS.has(name);
+}

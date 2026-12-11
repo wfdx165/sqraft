@@ -24,6 +24,9 @@ import {
   type NodeStyle,
   type Paint,
   type TokenEntry,
+  type TokenValue,
+  isTokenAlias,
+  tokenValueOf,
 } from "./model";
 import type { Command } from "./store";
 
@@ -77,8 +80,22 @@ export function hasTokenRef(style: NodeStyle, path: string): boolean {
 export function gradientTokenRefsOf(state: DocState, path: string): string[] {
   const out: string[] = [];
   for (const [key, entry] of Object.entries(state.tokens)) {
-    if (entry.type !== "gradient" || !isGradientValue(entry.value)) continue;
-    if (entry.value.stops.some((stop) => stop.color?.token === path)) out.push(key);
+    if (entry.type !== "gradient") continue;
+    // 两列都要看：颜色 Token 可能只被深色列的色标引用
+    const hit = [entry.values.light, entry.values.dark].some(
+      (value) => isGradientValue(value) && value.stops.some((stop) => stop.color?.token === path),
+    );
+    if (hit) out.push(key);
+  }
+  return out;
+}
+
+/** 以 `path` 为别名目标的 Token（两列都看）；改名与删除都要顾到它们。 */
+export function aliasTokenRefsOf(state: DocState, path: string): string[] {
+  const out: string[] = [];
+  for (const [key, entry] of Object.entries(state.tokens)) {
+    const hit = [entry.values.light, entry.values.dark].some((value) => isTokenAlias(value) && value.alias === path);
+    if (hit) out.push(key);
   }
   return out;
 }
@@ -302,11 +319,12 @@ export function mapOverridePaints(
 function detachTokenRefs(state: DocState, path: string): Command[] {
   const entry = state.tokens[path];
   if (!entry) return [];
-  // 渐变 Token 冻结成渐变字面量；颜色 / 数值冻结成对应字面量
+  // 渐变 Token 冻结成渐变字面量；颜色 / 数值冻结成对应字面量（取 light 列，与冻结后节点上只有一份字面量一致）
+  const base = tokenValueOf(entry, "light");
   const gradient: GradientValue | null =
-    entry.type === "gradient" && isGradientValue(entry.value) ? cloneGradientValue(entry.value) : null;
-  const literal = gradient ? "" : String(entry.value);
-  const numberValue = entry.type === "number" ? tokenNumberOf(entry.value) : null;
+    entry.type === "gradient" && isGradientValue(base) ? cloneGradientValue(base) : null;
+  const literal = gradient ? "" : String(base);
+  const numberValue = entry.type === "number" ? tokenNumberOf(base) : null;
 
   const commands: Command[] = [];
   for (const node of Object.values(state.nodes)) {
@@ -341,37 +359,47 @@ function detachTokenRefs(state: DocState, path: string): Command[] {
 export type TokenDeletePlan =
   | { status: "missing" }
   | { status: "blocked"; refs: NodeId[]; tokenRefs: string[]; value: string }
+  /** 还被别的 Token 当别名目标：只能先改别名，不提供"冻结后删除"（ADR-0042） */
+  | { status: "aliased"; refs: NodeId[]; aliasedBy: string[]; value: string }
   | { status: "ready"; refs: NodeId[]; tokenRefs: string[]; value: string; commands: Command[] };
 
 /** 颜色 Token 被删时，把渐变 Token 里引用它的色标冻结成字面量（否则留下悬空色标）。 */
 function detachGradientTokenStops(state: DocState, path: string): Command[] {
   const entry = state.tokens[path];
   if (!entry || entry.type !== "color") return [];
-  const literal = String(entry.value);
+  const base = tokenValueOf(entry, "light");
+  const literal = String(base);
   const commands: Command[] = [];
   for (const [key, other] of Object.entries(state.tokens)) {
-    if (other.type !== "gradient" || !isGradientValue(other.value)) continue;
-    let touched = false;
-    const stops = other.value.stops.map((stop) => {
-      if (stop.color?.token !== path) return stop;
-      touched = true;
-      return { ...stop, color: { value: literal } };
-    });
-    if (!touched) continue;
-    commands.push({
-      type: "token.define",
-      params: { path: key, tokenType: "gradient", value: { ...other.value, stops } },
-    });
+    if (other.type !== "gradient") continue;
+    // 命中按列记账：两列共用一个标志会让"只有深色列引用"的 Token 也克隆浅色列
+    const clearColumn = (value: TokenValue): { value: TokenValue; hit: boolean } => {
+      if (!isGradientValue(value)) return { value, hit: false };
+      let hit = false;
+      const stops = value.stops.map((stop) => {
+        if (stop.color?.token !== path) return stop;
+        hit = true;
+        return { ...stop, color: { value: literal } };
+      });
+      return hit ? { value: { ...value, stops }, hit } : { value, hit: false };
+    };
+    const light = clearColumn(other.values.light);
+    const dark = other.values.dark === undefined ? undefined : clearColumn(other.values.dark);
+    if (!light.hit && !(dark?.hit ?? false)) continue;
+    const values: TokenEntry["values"] = { light: light.value };
+    if (dark) values.dark = dark.value;
+    commands.push({ type: "token.define", params: { path: key, tokenType: "gradient", value: values.light, darkValue: values.dark } });
   }
   return commands;
 }
 
 /** 删除确认里展示"会冻结成什么"：渐变给出类型与色标数，避免显示成对象字符串。 */
 function freezeDescription(entry: TokenEntry): string {
-  if (entry.type === "gradient" && isGradientValue(entry.value)) {
-    return `${entry.value.type} (${entry.value.stops.length} stops)`;
+  const base = tokenValueOf(entry, "light");
+  if (entry.type === "gradient" && isGradientValue(base)) {
+    return `${base.type} (${base.stops.length} stops)`;
   }
-  return String(entry.value);
+  return String(base);
 }
 
 export function planTokenDelete(state: DocState, path: string, detach: boolean): TokenDeletePlan {
@@ -382,6 +410,9 @@ export function planTokenDelete(state: DocState, path: string, detach: boolean):
   // 只被渐变 Token 的色标引用时 refs 是空的：静默改写用户的设计系统不合适，也算"仍在用"
   const tokenRefs = gradientTokenRefsOf(state, path);
   const value = freezeDescription(entry);
+  // 被别名指向时直接拒绝：冻结别名等于把解析结果写死，改基础色就不再传播
+  const aliasedBy = aliasTokenRefsOf(state, path);
+  if (aliasedBy.length > 0) return { status: "aliased", refs, aliasedBy, value };
   if ((refs.length > 0 || tokenRefs.length > 0) && !detach) {
     return { status: "blocked", refs, tokenRefs, value };
   }

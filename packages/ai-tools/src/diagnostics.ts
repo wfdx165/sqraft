@@ -20,7 +20,7 @@ export function attachDiagnostics(
   const result = diagnose(store.doc, roots, {
     measure: measureLine,
     shallow: !docLevel,
-    codes: docLevel ? ["TOKEN_MISSING", "TOKEN_TYPE"] : undefined,
+    codes: docLevel ? ["TOKEN_MISSING", "TOKEN_TYPE", "TOKEN_ALIAS_CYCLE"] : undefined,
   });
   if (result.diagnostics.length === 0) return raw;
   let parsed: Record<string, unknown>;

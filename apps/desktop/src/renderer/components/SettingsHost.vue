@@ -1,18 +1,20 @@
 <script setup lang="ts">
 /**
  * 设置的统一外壳：左侧分类、右侧内容。
- * 四个分类用 v-show 常驻，切走再切回来不会重新挂载 —— MCP 客户端检测因此每个会话只跑一次。
+ * 五个分类用 v-show 常驻，切走再切回来不会重新挂载 —— MCP 客户端检测因此每个会话只跑一次。
  */
 import { onBeforeUnmount, onMounted } from "vue";
 import { closeSettings, SETTINGS_SECTIONS, settingsUi, type SettingsSection } from "../settings";
 import { t } from "../i18n";
 import GeneralSection from "./settings/GeneralSection.vue";
+import NetworkSection from "./settings/NetworkSection.vue";
 import AdvancedSection from "./settings/AdvancedSection.vue";
 import McpSetupPanel from "./McpSetupPanel.vue";
 import ShortcutsPanel from "./ShortcutsPanel.vue";
 
 const LABEL_KEYS: Record<SettingsSection, Parameters<typeof t>[0]> = {
   general: "settings.section.general",
+  network: "settings.section.network",
   mcp: "mcp.title",
   shortcuts: "shortcuts.title",
   advanced: "settings.section.advanced",
@@ -49,6 +51,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
         <div class="content">
           <GeneralSection v-show="settingsUi.section === 'general'" />
+          <NetworkSection v-show="settingsUi.section === 'network'" />
           <McpSetupPanel v-show="settingsUi.section === 'mcp'" embedded />
           <ShortcutsPanel v-show="settingsUi.section === 'shortcuts'" embedded />
           <AdvancedSection v-show="settingsUi.section === 'advanced'" />

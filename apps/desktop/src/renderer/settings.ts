@@ -1,5 +1,5 @@
 /**
- * 设置窗口的路由：四类设置共用一个外壳。
+ * 设置窗口的路由：五类设置共用一个外壳。
  *
  * - `section` 只在内存里记住，不进 preferences.json（重开应用一律从「通用」开始）；
  * - 深层链接（「配置 MCP…」、⌘/、欢迎页按钮）显式传 section，覆盖记忆位置；
@@ -8,9 +8,9 @@
 import { reactive } from "vue";
 import { paletteUi, togglePalette } from "./palette";
 
-export type SettingsSection = "general" | "mcp" | "shortcuts" | "advanced";
+export type SettingsSection = "general" | "network" | "mcp" | "shortcuts" | "advanced";
 
-export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "mcp", "shortcuts", "advanced"];
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "network", "mcp", "shortcuts", "advanced"];
 
 export const settingsUi = reactive({
   open: false,

@@ -4,7 +4,7 @@
  * 只列 `type === "number"` 的 Token；颜色 Token 走填充/描边的下拉。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { tokenNumberOf } from "@sqraft/core";
+import { tokenNumberOf, tokenValueOf } from "@sqraft/core";
 import { closeTokenPicker, pickToken, tokenPicker } from "../token-picker";
 import { docStore, ui } from "../store";
 import { t } from "../i18n";
@@ -20,7 +20,7 @@ const numberTokens = computed(() => {
   void ui.version;
   return Object.entries(docStore.doc.tokens)
     .filter(([, entry]) => entry.type === "number")
-    .map(([path, entry]) => ({ path, value: tokenNumberOf(entry.value) ?? 0 }))
+    .map(([path, entry]) => ({ path, value: tokenNumberOf(tokenValueOf(entry, "light")) ?? 0 }))
     .sort((a, b) => a.path.localeCompare(b.path));
 });
 

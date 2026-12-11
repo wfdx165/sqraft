@@ -28,7 +28,7 @@ describe("AI 工具：渐变 Token", () => {
     });
     const entry = store.doc.tokens["gradient/brand"];
     expect(entry?.type).toBe("gradient");
-    expect((entry?.value as GradientValue).stops.map((stop) => stop.offset)).toEqual([0, 1]);
+    expect((entry?.values.light as GradientValue).stops.map((stop) => stop.offset)).toEqual([0, 1]);
   });
 
   it("渐变结构不合法时给出可读错误", async () => {

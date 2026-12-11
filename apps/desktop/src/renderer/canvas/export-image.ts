@@ -4,7 +4,7 @@
  * 与 MCP 的 `screenshot` 不同，这里不吃当前缩放——画布缩放到 5% 时导出的图
  * 依然是 2× 的清晰图。选区导出透明背景，页面导出带页面背景。
  */
-import { subtreeWorldBounds, worldRect, type DocState, type NodeId, type Rect } from "@sqraft/core";
+import { subtreeWorldBounds, worldRect, type DocState, type NodeId, type Rect, type ThemeMode } from "@sqraft/core";
 import { Canvas2DBackend, drawDocument, type ResolvedImage, type Viewport } from "@sqraft/render";
 import { imageRefsOf } from "./image-assets";
 
@@ -22,6 +22,11 @@ export interface ExportRequest {
   ensureImage?: (assetId: string) => Promise<ResolvedImage | null>;
   /** 链接图的异步预载入口（可选）：导出前抓取/解码，失败不阻断导出 */
   ensureLinkedImage?: (url: string) => Promise<ResolvedImage | null>;
+  /**
+   * 导出用的根主题（ADR-0042）：缺省取文档 `defaultTheme`；画布导出传当前预览主题，
+   * 画板 / 页面自身的 `themeMode` 仍然在遍历里覆盖它。
+   */
+  theme?: ThemeMode | null;
 }
 
 /**
@@ -92,6 +97,7 @@ export function renderPng(doc: DocState, request: ExportRequest): string {
   const viewport: Viewport = { x: rect.x, y: rect.y, width, height, zoom: scale, dpr: 1 };
   backend.beginFrame(viewport);
   drawDocument(backend, doc, {
+    theme: request.theme ?? undefined,
     resolveImage: request.resolveImage,
     resolveLinkedImage: request.resolveLinkedImage,
     // 选区导出：只画子树（透明底）；页面导出：只画这一页，且不带根级母版

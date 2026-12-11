@@ -18,6 +18,7 @@ import {
   type SolidPaint,
   type TokenEntry,
   type WorldPoint,
+  tokenValueOf,
 } from "@sqraft/core";
 import { worldToScreen, type Viewport } from "@sqraft/render";
 
@@ -70,7 +71,8 @@ export function gradientTargetOf(
     if (isGradientPaint(paint)) return { kind, value: paint };
     if (!paint.token) continue;
     const entry = tokens[paint.token];
-    if (entry?.type === "gradient" && isGradientValue(entry.value)) return { kind, value: entry.value };
+    const value = tokenValueOf(entry, "light");
+    if (entry?.type === "gradient" && isGradientValue(value)) return { kind, value };
   }
   return null;
 }

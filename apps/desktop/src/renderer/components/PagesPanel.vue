@@ -2,34 +2,123 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   createNode,
+  getPageGroups,
   getPages,
+  getPagesInGroup,
   nextPagePosition,
   overridePatchOf,
   DEFAULT_PAGE_HEIGHT,
   DEFAULT_PAGE_WIDTH,
   type DocNode,
   type NodeId,
+  type PageGroup,
+  type PageGroupId,
 } from "@sqraft/core";
 import { dispatch, docStore, hooks, select, ui } from "../store";
 import { canDeletePage, deletePage as deletePageAction } from "../canvas/page-actions";
+import { assignPageToGroup, createPageGroup } from "../canvas/page-group-actions";
 import { openNodeMenu, openPageMenu } from "../object-menu";
 import { registerShortcuts } from "../shortcuts";
 import { planLayerDrop, type DropPosition } from "../canvas/layer-drag";
 import { canExpand, isLayerExpanded } from "../canvas/layer-tree";
 import { t } from "../i18n";
 import Icon from "./Icon.vue";
+import PageGroupHeader from "./PageGroupHeader.vue";
 import { assetUrl } from "../assets";
 import { linkedPreviewUrl, linkedVersion } from "../linked-images";
 
 interface Row {
   node: DocNode;
   depth: number;
+  /** 搜索时：这一行自己的名字/文字命中（祖先可能只是路径，不算命中） */
+  match?: boolean;
 }
 
 const pages = computed(() => {
   void ui.version;
   return getPages(docStore.doc);
 });
+
+const groups = computed(() => {
+  void ui.version;
+  return getPageGroups(docStore.doc).map((g) => ({ ...g }));
+});
+
+interface PageSection {
+  kind: "flat" | "group" | "ungrouped";
+  id: string;
+  group?: PageGroup;
+  totalCount: number;
+  pages: DocNode[];
+}
+
+const sections = computed<PageSection[]>(() => {
+  void ui.version;
+  const q = query.value;
+  if (groups.value.length === 0) {
+    return [{ kind: "flat", id: "__flat__", totalCount: pages.value.length, pages: filteredPages.value }];
+  }
+  const out: PageSection[] = [];
+  for (const group of groups.value) {
+    const all = getPagesInGroup(docStore.doc, group.id);
+    const groupHit = q.length > 0 && group.name.toLowerCase().includes(q);
+    const matched = !q || groupHit
+      ? all
+      : all.filter((p) => p.name.toLowerCase().includes(q) || p.id === renamingId.value);
+    if (q && !groupHit && matched.length === 0) continue;
+    out.push({ kind: "group", id: group.id, group, totalCount: all.length, pages: matched });
+  }
+  const ungroupedAll = getPagesInGroup(docStore.doc, null);
+  const ungroupedMatched = !q
+    ? ungroupedAll
+    : ungroupedAll.filter((p) => p.name.toLowerCase().includes(q) || p.id === renamingId.value);
+  if (ungroupedMatched.length > 0 || (draggingPageId.value && !q)) {
+    out.push({ kind: "ungrouped", id: "__ungrouped__", totalCount: ungroupedAll.length, pages: ungroupedMatched });
+  }
+  return out;
+});
+
+function toggleGroupCollapse(groupId: PageGroupId) {
+  ui.collapsedGroups[groupId] = !ui.collapsedGroups[groupId];
+}
+
+/* ---------- 页面拖拽归组 ---------- */
+
+const draggingPageId = ref<NodeId | null>(null);
+const dropGroupId = ref<string | null>(null);
+
+function onPageDragStart(page: DocNode, e: DragEvent) {
+  draggingPageId.value = page.id;
+  e.dataTransfer?.setData("text/x-sqraft-page", page.id);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+}
+
+function onPageDragEnd() {
+  draggingPageId.value = null;
+  dropGroupId.value = null;
+}
+
+function onGroupDragOver(targetId: string, e: DragEvent) {
+  if (!draggingPageId.value) return;
+  e.preventDefault();
+  dropGroupId.value = targetId;
+}
+
+function onGroupDragLeave(targetId: string) {
+  if (dropGroupId.value === targetId) dropGroupId.value = null;
+}
+
+function onGroupDrop(targetGroupId: PageGroupId | null) {
+  const pageId = draggingPageId.value;
+  draggingPageId.value = null;
+  dropGroupId.value = null;
+  if (!pageId) return;
+  assignPageToGroup(pageId, targetGroupId);
+}
+
+function addGroup() {
+  createPageGroup();
+}
 
 /* ---------- 搜索 ---------- */
 
@@ -110,6 +199,58 @@ const rows = computed<Row[]>(() => {
 });
 
 const layerCount = (page: DocNode) => page.children.length;
+
+/**
+ * 搜索时的图层行：作用于当前展开页，忽略折叠状态，命中项连同祖先路径一起显示。
+ * 空查询时原样返回普通图层行（手风琴照旧）。
+ */
+const searchRows = computed<Row[]>(() => {
+  const q = query.value;
+  if (!q) return rows.value;
+  void ui.version;
+  const pageId = ui.expandedPageId;
+  const page = pageId ? docStore.doc.nodes[pageId] : null;
+  if (!page || page.type !== "page") return [];
+
+  const visible = new Set<NodeId>();
+  const mark = (id: NodeId): boolean => {
+    const node = docStore.doc.nodes[id];
+    if (!node) return false;
+    let hit = node.name.toLowerCase().includes(q) || (node.text ?? "").toLowerCase().includes(q);
+    for (const child of node.children) {
+      if (mark(child)) hit = true;
+    }
+    if (hit) visible.add(id);
+    return hit;
+  };
+  for (const child of page.children) mark(child);
+
+  const out: Row[] = [];
+  const build = (id: NodeId, depth: number): void => {
+    if (!visible.has(id)) return;
+    const node = docStore.doc.nodes[id];
+    if (!node) return;
+    const match = node.name.toLowerCase().includes(q) || (node.text ?? "").toLowerCase().includes(q);
+    out.push({ node, depth, match });
+    for (const child of [...node.children].reverse()) build(child, depth + 1);
+  };
+  for (const child of [...page.children].reverse()) build(child, 0);
+  return out;
+});
+
+/** 搜索框里回车：选中第一条**自身命中**的图层（不是只作为路径出现的祖先），并把它带进视口。 */
+function selectFirstMatch(): void {
+  const row = searchRows.value.find((item) => item.match) ?? searchRows.value[0];
+  if (!row) return;
+  select([row.node.id]);
+  hooks.focusNode(row.node.id);
+}
+
+/** 搜索框里 Esc：清空并交还焦点。 */
+function clearSearch(): void {
+  filter.value = "";
+  searchEl.value?.blur();
+}
 
 const iconOf: Record<string, string> = {
   frame: "frame",
@@ -307,7 +448,10 @@ function onLayerDelete(id: NodeId) {
   <div class="panel">
     <header>
       <span class="micro-label">{{ t("panel.pages") }}</span>
-      <button class="add" :title="t('pages.add')" @click="addPage"><Icon name="plus" :size="13" /></button>
+      <div class="header-actions">
+        <button class="add" :title="t('pageGroups.add')" @click="addGroup"><Icon name="open" :size="13" /></button>
+        <button class="add" :title="t('pages.add')" @click="addPage"><Icon name="plus" :size="13" /></button>
+      </div>
     </header>
 
     <div class="search-row">
@@ -318,19 +462,59 @@ function onLayerDelete(id: NodeId) {
         :placeholder="t('pages.searchPlaceholder')"
         spellcheck="false"
         :title="t('pages.searchTitle')"
+        @keydown.enter="selectFirstMatch"
+        @keydown.esc="clearSearch"
       />
       <span class="count" :title="t('pages.countTitle')">{{ countLabel }}</span>
     </div>
 
     <div class="pages">
-      <div v-if="filteredPages.length === 0" class="empty-pages">{{ t("pages.noMatch") }}</div>
-      <div v-for="page in filteredPages" :key="page.id" class="page-block">
+      <div v-if="sections.length === 0 || (sections.length === 1 && sections[0].kind === 'flat' && sections[0].pages.length === 0)" class="empty-pages">{{ t("pages.noMatch") }}</div>
+      <div v-for="section in sections" :key="section.id" class="page-section" :class="{ grouped: section.kind === 'group' }">
+        <PageGroupHeader
+          v-if="section.kind === 'group' && section.group"
+          :group="section.group"
+          :page-count="section.totalCount"
+          :collapsed="Boolean(ui.collapsedGroups[section.group.id]) && !query"
+          :drop-active="dropGroupId === section.group.id"
+          @toggle="toggleGroupCollapse(section.group.id)"
+          @dragover="onGroupDragOver(section.group.id, $event)"
+          @dragleave="onGroupDragLeave(section.group.id)"
+          @drop="onGroupDrop(section.group.id)"
+        />
         <div
-          class="page-row"
-          :class="{ active: ui.expandedPageId === page.id, 'active-page': ui.mode === 'edit' && ui.activePageId === page.id }"
-          @click="togglePage(page.id)"
-          @contextmenu.prevent.stop="onPageMenu(page, $event)"
+          v-else-if="section.kind === 'ungrouped'"
+          class="ungrouped-header"
+          :class="{ 'drop-active': dropGroupId === '__ungrouped__' }"
+          @dragover="onGroupDragOver('__ungrouped__', $event)"
+          @dragleave="onGroupDragLeave('__ungrouped__')"
+          @drop.prevent="onGroupDrop(null)"
         >
+          <span>{{ t("pageGroups.ungrouped") }}</span>
+          <span class="count">{{ section.totalCount }}</span>
+        </div>
+
+        <template v-if="section.kind !== 'group' || !section.group || !ui.collapsedGroups[section.group.id] || query">
+          <div v-if="section.kind === 'group' && section.pages.length === 0" class="empty-group">{{ t("pageGroups.empty") }}</div>
+          <div
+            v-for="page in section.pages"
+            :key="page.id"
+            class="page-block"
+            :class="{ indented: section.kind === 'group' }"
+          >
+            <div
+              class="page-row"
+              :class="{
+                active: ui.expandedPageId === page.id,
+                'active-page': ui.mode === 'edit' && ui.activePageId === page.id,
+                'dragging-page': draggingPageId === page.id,
+              }"
+              draggable="true"
+              @dragstart="onPageDragStart(page, $event)"
+              @dragend="onPageDragEnd"
+              @click="togglePage(page.id)"
+              @contextmenu.prevent.stop="onPageMenu(page, $event)"
+            >
           <button
             class="caret-btn"
             :title="ui.expandedPageId === page.id ? t('pages.collapseLayers') : t('pages.expandLayers')"
@@ -365,11 +549,13 @@ function onLayerDelete(id: NodeId) {
           </button>
         </div>
 
-        <!-- 手风琴：仅活动页面展开图层 -->
+        <!-- 手风琴：仅活动页面展开图层；搜索时忽略折叠，命中项连同祖先一起列出 -->
         <div v-if="ui.expandedPageId === page.id" class="layers">
-          <div v-if="rows.length === 0" class="empty-layer">{{ t("pages.noLayers") }}</div>
+          <div v-if="searchRows.length === 0" class="empty-layer">
+            {{ query ? t("pages.noLayerMatch") : t("pages.noLayers") }}
+          </div>
           <div
-            v-for="row in rows"
+            v-for="row in searchRows"
             :key="row.node.id"
             class="row"
             :class="{
@@ -420,6 +606,8 @@ function onLayerDelete(id: NodeId) {
             <button v-if="!row.node.locked" class="act" :title="t('pages.deleteLayer')" @click.stop="onLayerDelete(row.node.id)"><Icon name="close" :size="11" /></button>
           </div>
         </div>
+      </div>
+        </template>
       </div>
     </div>
   </div>
@@ -489,10 +677,13 @@ header {
 }
 
 .add {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 22px;
   height: 22px;
+  padding: 0;
+  line-height: 0;
   border: 1px solid var(--hairline);
   border-radius: 7px;
   background: transparent;
@@ -759,5 +950,48 @@ header {
 .act:hover {
   color: var(--danger);
   background: rgba(242, 109, 109, 0.1);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.page-section.grouped {
+  margin-bottom: 4px;
+}
+
+.ungrouped-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  padding: 0 8px;
+  margin-top: 4px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.ungrouped-header.drop-active {
+  background: var(--accent-soft);
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -1.5px;
+}
+
+.empty-group {
+  padding: 4px 10px 6px 26px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.page-block.indented {
+  padding-left: 10px;
+}
+
+.page-row.dragging-page {
+  opacity: 0.45;
 }
 </style>

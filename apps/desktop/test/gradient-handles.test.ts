@@ -75,7 +75,7 @@ describe("渐变手柄：目标判定", () => {
   });
 
   it("引用渐变 Token 时取 Token 里的值", () => {
-    const tokens: Record<string, TokenEntry> = { "gradient/brand": { type: "gradient", value: linear } };
+    const tokens: Record<string, TokenEntry> = { "gradient/brand": { type: "gradient", values: { light: linear  } } };
     const node = createNode("rect", { style: { fill: { token: "gradient/brand" } } });
     const target = gradientTargetOf(node, tokens);
     expect(target?.kind).toBe("fill");
@@ -85,7 +85,7 @@ describe("渐变手柄：目标判定", () => {
   it("没有渐变或 Token 失效时返回 null", () => {
     expect(gradientTargetOf(createNode("rect", { style: { fill: { value: "#fff" } } }), {})).toBeNull();
     const broken = createNode("rect", { style: { fill: { token: "gradient/broken" } } });
-    expect(gradientTargetOf(broken, { "gradient/broken": { type: "gradient", value: "x" as never } })).toBeNull();
+    expect(gradientTargetOf(broken, { "gradient/broken": { type: "gradient", values: { light: "x" as never  } } })).toBeNull();
   });
 
   it("从文档取帧：矩形世界坐标与渐变值", () => {

@@ -135,6 +135,7 @@ export async function renderSvgAsync(doc: DocState, request: ExportRequest): Pro
 
   backend.beginFrame(viewportOf(rect));
   drawDocument(backend, doc, {
+    theme: request.theme ?? undefined,
     resolveImage,
     resolveLinkedImage,
     rasterFallback: rasterFallback.size ? rasterFallback : undefined,

@@ -14,9 +14,10 @@
 
 ### [⬇ 下载最新版](https://github.com/wfdx165/sqraft/releases/latest)
 
-- **macOS · Apple Silicon（M 系列）** · 约 120 MB
-- **Windows · x64** · 约 100 MB · 未签名
-- 在 Releases 页面的 **Assets** 里选 `Sqraft-<版本>-arm64.dmg`（手动安装）或 `Sqraft-Setup-<版本>.exe`；`.zip` 是 macOS 自动更新下载的包
+- **macOS 11.7 及以上（0.1.2 起）· Apple Silicon** · 约 120 MB · `Sqraft-<版本>-macos-arm64.dmg`
+- **macOS 11.7 及以上（0.1.2 起）· Intel** · 约 120 MB · `Sqraft-<版本>-macos-x64.dmg`
+- **Windows · x64** · 约 100 MB · 未签名 · `Sqraft-<版本>-windows-x64-setup.exe`
+- 在 Releases 页面的 **Assets** 里按芯片选对应的 `.dmg`（`arm64` / `x64`）或 Windows 安装器；对应的 `macos` `.zip` 是 macOS 自动更新下载的包
 - Windows 需要 Windows 10 22H2 或 Windows 11（x64）；Linux 暂不支持
 - 历史版本与更新说明见 [Releases](https://github.com/wfdx165/sqraft/releases)
 
@@ -32,7 +33,7 @@
 
 ### Windows
 
-1. 双击 `Sqraft-Setup-<版本>.exe`；安装器未签名，SmartScreen 会拦一下，点 **更多信息 → 仍要运行**
+1. 双击 `Sqraft-<版本>-windows-x64-setup.exe`；安装器未签名，SmartScreen 会拦一下，点 **更多信息 → 仍要运行**
 2. 向导里可以改安装目录；默认按当前用户安装，不需要管理员权限。开始菜单与桌面都会创建快捷方式，不想要桌面那个直接删掉即可
 3. 双击任意 `.sqraft` 文件即可用 Sqraft 打开
 4. 更新是手动的：有新版本时应用会显示「前往下载」胶囊，点开 Releases 页面重新安装；卸载后数据仍保留在 `%APPDATA%\Sqraft`
@@ -48,7 +49,8 @@
 - **效果**：投影、内阴影、图层模糊、背景模糊
 - **渐变**：线性、径向、角度、菱形填充与描边；画布上直接拖端点 / 中心 / 半径 / 角度，色标可拖动、插入、删除；6 套内置预设 + 自建预设（存本机）
 - **图片**：拖入、粘贴、裁切、蒙版、链接图（本地缓存）；拖入 `.svg` 变成可编辑矢量，按住 `⌥` 则按图片插入
-- **AI 改稿**：agent 只搜、只读它需要的那一页或那棵子树（十万图层的大稿也成立），通过 MCP（35 个工具）建节点、改样式；每次写入都会带回警告（零尺寸、文字被裁、Token 缺失），它能自己改对；没有视觉能力的模型可以读屏幕的文本摘要。它还能连原型链接——生成的设计稿可以点着走；一次工具调用 = 一步撤销
+- **图标**：内置 Lucide 图标库（2177 个，24×24，离线可用）——支持英文名与常用中文别名搜索、13 个分类浏览；点一下或拖到画布即可插入，右键可原地换图标；尺寸档 16–48
+- **AI 改稿**：agent 只搜、只读它需要的那一页或那棵子树（十万图层的大稿也成立），通过 MCP（44 个工具）建节点、改样式；每次写入都会带回警告（零尺寸、文字被裁、Token 缺失），它能自己改对；没有视觉能力的模型可以读屏幕的文本摘要。它还能连原型链接——生成的设计稿可以点着走；一次工具调用 = 一步撤销
 - **示例**：欢迎页带登录页、卡片列表与日食落地页三份示例，可以直接打开拆解
 - **导出**：导出矩阵把 PNG 1×/2×/4× 与可选 SVG 打进一个 zip（按文档、页面、图层命名）；也可以单独导出选区或活动页的 PNG / SVG，右键 `Copy as ▸` 进剪贴板
 - **界面语言**：中文 / English / 日本語 / 한국어，可自动跟随系统语言
@@ -151,14 +153,14 @@ url = "http://127.0.0.1:7331/mcp"
 
 ## 从源码构建
 
-需要 macOS（Apple Silicon）或 Windows（x64）、Node.js 22.12（见 `.nvmrc`）与 pnpm 10.33.4。
+需要 macOS 11.7 及以上（Sqraft 0.1.2 起，Apple Silicon 或 Intel）或 Windows（x64）、Node.js 22.12（见 `.nvmrc`）与 pnpm 12.23.0。
 
 ```bash
 pnpm install
 pnpm dev      # 开发模式，渲染层 HMR
 pnpm test     # 各包的 vitest
 pnpm build    # 类型检查 + 生产构建
-pnpm dist     # 按宿主平台出包：macOS 出 arm64 dmg 与 zip，Windows 出 x64 安装器
+pnpm dist     # 按宿主平台出包：macOS 出 arm64 与 x64 各一套 dmg 与 zip，Windows 出 x64 安装器
 ```
 
 `pnpm dist` 会签名并公证 macOS 包，需要 Developer ID 证书与 Apple 公证凭据；本机快验用 `pnpm dist:dir`（不签名、不公证）。
@@ -167,7 +169,7 @@ pnpm dist     # 按宿主平台出包：macOS 出 arm64 dmg 与 zip，Windows �
 
 ## 系统要求与已知限制
 
-- **macOS Apple Silicon（M 系列）**；Intel Mac 不支持
+- **macOS 11.7 及以上**，Apple Silicon 与 Intel 均支持
 - **Windows 10 22H2 及以上或 Windows 11（x64）**；Windows ARM64 与 Linux 不支持
 - macOS 包**已签名并公证**：双击即开，不再需要手动放行（见「安装」）；Windows 安装器**未签名**，首次运行会弹 SmartScreen
 - 自动更新只在 macOS 上提供；Windows 需要自己下载新版安装器覆盖安装

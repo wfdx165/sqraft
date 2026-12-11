@@ -1,6 +1,18 @@
 // 工具名直接分派；每个分支保持原实现，ctx 提供 store 与宿主能力。
 import type { DocNode, NodeId, Rect, ScreenshotRegion } from "../shared";
-import { diagnose, firstPageId, getPages, isGradientPaint, resolvePaint, resolvePaintSpec, round2, worldRect } from "../shared";
+import {
+  diagnose,
+  firstPageId,
+  getPages,
+  isGradientPaint,
+  resolvePaint,
+  resolvePaintSpec,
+  readTheme,
+  round2,
+  themeOf,
+  worldRect,
+  type ThemeMode,
+} from "../shared";
 import type { Handler, SvgImportFailure, SvgImportFailureReason } from "../types";
 
 /** 整份导入失败时给 agent 的文案：每种原因都能指向下一步动作（{limit} 由宿主给出）。 */
@@ -35,7 +47,8 @@ export const handleExportAs: Handler = async (ctx, args) => {
     const format = args.format === "svg" ? "svg" : "png";
     const scale = typeof args.scale === "number" ? args.scale : 2;
     if (format === "png" && ![1, 2, 4].includes(scale)) throw new Error("scale 只能是 1、2 或 4");
-    const result = await ctx.host.exportImage({ format, pageId, nodeIds, scale });
+    const theme = readTheme(args.theme);
+    const result = await ctx.host.exportImage({ format, pageId, nodeIds, scale, ...(theme ? { theme } : {}) });
     const payload = format === "svg" ? result.svg : result.image;
     if (!payload) throw new Error("导出失败：没有可导出的内容");
     const MAX_BYTES = 4 * 1024 * 1024;
@@ -122,7 +135,8 @@ export const handleScreenshot: Handler = async (ctx, args) => {
       throw new Error('screenshot.format 只能是 "image" 或 "text"');
     }
     if (format === "image") {
-      return JSON.stringify({ ok: true, image: await ctx.getScreenshot(region) });
+      const theme = readTheme(args.theme);
+      return JSON.stringify({ ok: true, image: await ctx.getScreenshot(region, theme) });
     }
     // 文本替代视图：看不见图的客户端用几何 + 解析后的颜色自检
     let area = region;
@@ -139,8 +153,10 @@ export const handleScreenshot: Handler = async (ctx, args) => {
      * 渐变没法压成一个色值：给类型与解析后的色标，避免 agent 把渐变读成"无填充"。
      * 走 resolvePaintSpec：字面渐变与"引用渐变 Token"两种都要能读出来。
      */
-    const gradientSummary = (paint: DocNode["style"]["fill"]) => {
-      const spec = resolvePaintSpec(ctx.store.doc, paint);
+    /** 文本视图的默认主题：显式 `theme` 优先，否则逐节点取自身生效主题（一次性查询，不是热路径）。 */
+    const explicitTheme = readTheme(args.theme);
+    const gradientSummary = (paint: DocNode["style"]["fill"], mode: ThemeMode) => {
+      const spec = resolvePaintSpec(ctx.store.doc, paint, mode);
       if (!spec || spec.type !== "gradient") return undefined;
       return {
         type: spec.gradient.type,
@@ -159,6 +175,7 @@ export const handleScreenshot: Handler = async (ctx, args) => {
       if (!node || !node.visible) return;
       const box = worldRect(ctx.store.doc, id);
       if (!box) return;
+      const mode: ThemeMode = themeOf(ctx.store.doc, node.id, explicitTheme);
       const hits = !(
         box.x + box.width < areaBox.x ||
         areaBox.x + areaBox.width < box.x ||
@@ -181,12 +198,13 @@ export const handleScreenshot: Handler = async (ctx, args) => {
           height: node.height,
           visible: node.visible,
           opacity: node.opacity,
-          fill: resolvePaint(ctx.store.doc, node.style.fill) ?? null,
-          stroke: resolvePaint(ctx.store.doc, node.style.stroke) ?? null,
+          fill: resolvePaint(ctx.store.doc, node.style.fill, mode) ?? null,
+          stroke: resolvePaint(ctx.store.doc, node.style.stroke, mode) ?? null,
+          theme: mode,
           ...(tokenOf(node.style.fill) ? { fillToken: tokenOf(node.style.fill) } : {}),
           ...(tokenOf(node.style.stroke) ? { strokeToken: tokenOf(node.style.stroke) } : {}),
-          ...(gradientSummary(node.style.fill) ? { fillGradient: gradientSummary(node.style.fill) } : {}),
-          ...(gradientSummary(node.style.stroke) ? { strokeGradient: gradientSummary(node.style.stroke) } : {}),
+          ...(gradientSummary(node.style.fill, mode) ? { fillGradient: gradientSummary(node.style.fill, mode) } : {}),
+          ...(gradientSummary(node.style.stroke, mode) ? { strokeGradient: gradientSummary(node.style.stroke, mode) } : {}),
           text: node.type === "text" ? (node.text ?? "") : null,
         });
         included.add(node.id);

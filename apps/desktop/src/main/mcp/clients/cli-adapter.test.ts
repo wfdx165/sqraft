@@ -23,7 +23,7 @@ const SCRIPT = `#!/bin/sh
 printf 'CWD:%s\\n' "$PWD" >> "$LOG"
 for a in "$@"; do printf 'ARG:%s\\n' "$a" >> "$LOG"; done
 if [ -n "$ERR" ]; then printf '%s\\n' "$ERR" >&2; fi
-if [ -n "$SLEEP" ]; then /bin/sleep "$SLEEP"; fi
+if [ -n "$SLEEP" ]; then /bin/sleep "$SLEEP" & wait; fi
 exit "\${EXIT_CODE:-0}"
 `;
 
@@ -98,16 +98,21 @@ describe("CLI adapter", () => {
     }
   });
 
-  it("超时被杀掉", async () => {
+  it("超时被杀掉，不等 CLI fork 出的子进程自己退出", async () => {
     const e = await env();
-    const ctx: ClientContext = { ...e.ctx, env: { ...e.ctx.env, SLEEP: "5" } };
+    const ctx: ClientContext = { ...e.ctx, env: { ...e.ctx.env, SLEEP: "3" } };
     const adapter = createAdapters(ctx, { timeoutMs: 100 }).find((item) => item.id === "claude-code")!;
+    const started = Date.now();
     const result = await adapter.attach(URL);
+    const elapsed = Date.now() - started;
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.issue.code).toBe("CLI_FAILED");
       expect(result.issue.detail).toBe("timed out");
     }
+    // 假 CLI 会把 sleep 放到后台（确定性地 fork 出孙进程并持有管道），
+    // 超时必须立刻返回；等 close 的话这里会拖到 sleep 睡满 3 秒。
+    expect(elapsed).toBeLessThan(1500);
   });
 
   it("找不到 CLI 时不碰配置文件", async () => {

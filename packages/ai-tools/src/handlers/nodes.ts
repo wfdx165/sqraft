@@ -1,3 +1,14 @@
+/**
+ * 主题覆盖只能挂在页面与画板上（ADR-0042）：其它节点写 themeMode 直接拒绝，
+ * 免得 agent 以为"给这个矩形设了深色"会生效。
+ */
+function assertThemeMode(type: string, value: unknown): void {
+  if (value === undefined) return;
+  if (type !== "page" && type !== "frame") {
+    throw new Error("themeMode 只能设在页面（page）或画板（frame）上");
+  }
+}
+
 // 工具名直接分派；每个分支保持原实现，ctx 提供 store 与宿主能力。
 import type { AlignEdge, Command, DistributeAxis, DocNode, NodeId, NodeStyle, ReorderAction, TextAutoResize } from "../shared";
 import { AppError, CREATABLE_KINDS, applyNodeArgs, applyStyleArgs, assertEffectTokens, assertGradientTokens, assertImageUrl, assertNoLiteralColors, assertNumericTokenArgs, assertToken, clampSides, createNode, defaultLayoutFor, effectsFrom, ensurePage, firstPageId, newId, nextComponentName, nextComponentPosition, pathFromAnchors, planDuplicate, readContours, readPoints, replaceContour, resolveNumericStyle, validateVector, walkSubtree, worldRect, type CreatableKind } from "../shared";
@@ -174,6 +185,7 @@ async function buildNodeInner(
   }
   assertNumericTokenArgs(ctx.store, args);
   assertNoLiteralColors(ctx.store, args);
+  assertThemeMode(kind, args.themeMode);
   const style = buildStyleFor(kind, args, closed);
   const imageRef = await resolveImageRef(ctx, args, kind === "image");
 
@@ -349,6 +361,7 @@ export const handleUpdateNode: Handler = async (ctx, args) => {
       throw new Error("layout 仅适用于 frame / component / instance");
     }
     const patch: Partial<DocNode> = { ...applyNodeArgs(args, node.layout ?? undefined) };
+    assertThemeMode(node.type, args.themeMode);
     if (args.name !== undefined) {
       const name = String(args.name).trim();
       if (!name) throw new Error("name 不能为空");

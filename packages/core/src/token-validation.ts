@@ -5,7 +5,18 @@
  * 颜色只接受字面量：#hex（3/6/8 位）、rgb()、rgba()；命名色与 hsl 不收。
  */
 
-import { isGradientValue, type GradientStop, type GradientValue, type SolidPaint } from "./model";
+import {
+  isGradientValue,
+  isTokenAlias,
+  MAX_TOKEN_ALIAS_DEPTH,
+  tokenValueOf,
+  type DocState,
+  type GradientStop,
+  type GradientValue,
+  type SolidPaint,
+  type ThemeMode,
+  type TokenType,
+} from "./model";
 
 const TOKEN_PATH = /^[^\s/]+(\/[^\s/]+)+$/;
 const TOKEN_HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
@@ -65,4 +76,43 @@ export function tokenGradientOf(value: unknown): GradientValue | null {
     ...(value.focus ? { focus: { x: value.focus.x, y: value.focus.y } } : {}),
     stops,
   };
+}
+
+/** 别名写入前能查出来的四种问题（ADR-0042）。 */
+export type TokenAliasProblem = "self" | "missing" | "type" | "cycle";
+
+/**
+ * 写入前校验一条别名：目标存在、同类型、不成环、不超过 8 层。
+ *
+ * 只校验**当前模式**这一列——别名逐模式独立，浅色成环不代表深色也成环，
+ * 反之亦然；写入方按自己要写的那一列各查一次。
+ */
+export function checkTokenAlias(
+  state: DocState,
+  path: string,
+  aliasPath: string,
+  type: TokenType,
+  mode: ThemeMode = "light",
+): TokenAliasProblem | null {
+  const alias = tokenPathOf(aliasPath);
+  if (!alias) return "missing";
+  if (alias === path) return "self";
+  const seen = new Set<string>([path]);
+  let current = alias;
+  let hops = 0;
+  while (true) {
+    if (current === path) return "cycle";
+    if (seen.has(current)) return "cycle";
+    // 与 `resolveTokenValue` 同一口径：hops 是"已走过的别名条数"，`MAX` 条可以解析，
+    // 第 `MAX + 1` 条就判环（差一格会让写进来 9 条的链在渲染时变成洋红）
+    if (hops >= MAX_TOKEN_ALIAS_DEPTH) return "cycle";
+    seen.add(current);
+    const entry = state.tokens[current];
+    if (!entry) return "missing";
+    if (entry.type !== type) return "type";
+    const value = tokenValueOf(entry, mode);
+    if (!isTokenAlias(value)) return null;
+    current = value.alias;
+    hops += 1;
+  }
 }

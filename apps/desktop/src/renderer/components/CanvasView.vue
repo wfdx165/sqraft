@@ -10,6 +10,7 @@ import {
   replaceContour,
   resolvePaint,
   scaleVector,
+  themeOf,
   unionRects,
   worldRect,
   type Command,
@@ -37,6 +38,8 @@ import {
   viewportCenterWorld,
   type ImageInsertDeps,
 } from "../canvas/image-actions";
+import { dropIcon } from "../icon-library/insert";
+import { iconPanelUi } from "../icon-library/icon-panel";
 import { abortCropDrag, applyCropDrag, beginCropDrag, endCropDrag } from "../canvas/crop-drag";
 import { pasteNodesFromClipboard, type PasteDeps } from "../canvas/node-clipboard";
 import { paintCropOverlay } from "../canvas/crop-overlay";
@@ -50,7 +53,7 @@ import {
 } from "../canvas/pen";
 import { dispatch, docStore, hooks, select, switchMode, ui } from "../store";
 import { closeContextMenu } from "../context-menu";
-import { openNodeMenu, openPageMenu } from "../object-menu";
+import { openNodeMenu, openPageMenu, openPagesMenu } from "../object-menu";
 import { hitTest, isLocked, pageAt, slotUnder } from "../canvas/hit";
 import { booleanSelection, convertSelectionToPath } from "../canvas/boolean-actions";
 import { containerAt, layoutParentOf, reorderGuide, reorderIndexAt } from "../canvas/layout-drag";
@@ -70,7 +73,7 @@ import { deleteSelection as deleteSelectionAction } from "../canvas/delete-selec
 import { duplicateSelection } from "../canvas/duplicate-selection";
 import { reorderSelection } from "../canvas/reorder-selection";
 import { flushNudge, nudgeSelection } from "../canvas/nudge";
-import { marqueeHits } from "../canvas/marquee";
+import { resolveMarqueeSelection } from "../canvas/marquee";
 import { boundsHandlePoints, selectionBounds as boundsOfSelection } from "../canvas/selection-bounds";
 import { renderPngAsync } from "../canvas/export-image";
 import { copySelectionAs, exportSelectionAs } from "../canvas/export-selection";
@@ -78,7 +81,7 @@ import { renderSvgAsync } from "../canvas/svg-export";
 import { imageRefsOf } from "../canvas/image-assets";
 import { ensureLinkedImage, linkedImage } from "../linked-images";
 import { showToast } from "../toast";
-import { RULER_SIZE, drawGuidesOverlay, drawRulers, guideAt } from "../canvas/rulers";
+import { drawGuidesOverlay, guideAt } from "../canvas/rulers";
 import {
   abortMultiScale,
   applyMultiScale,
@@ -247,8 +250,6 @@ function createFirstPage(): void {
 
 /** 多选缩放：拖拽中累积的比例（每次只下发增量） */
 let multiScale: MultiScaleState | null = null;
-/** 从标尺拖出参考线：axis = x 是竖线，y 是横线；world 是指针的世界坐标 */
-let guideDrag: { axis: "x" | "y"; world: { x: number; y: number } } | null = null;
 /** 视图开关（UI 偏好，跨文件跨启动保留） */
 const guidesVisible = ref(localStorage.getItem("sqraft.guides.v1") !== "0");
 const gridVisible = ref(localStorage.getItem("sqraft.grid.v1") !== "0");
@@ -499,9 +500,12 @@ function draw() {
         }
       : undefined;
 
-  // 非活动页淡化（编辑模式）；主组件是根节点、不属于任何页面，不参与淡化
+  // 非活动页淡化（编辑模式）；被框选/多选中的画板保持清晰高亮；主组件不参与淡化
+  const selectedPageSet = new Set(ui.selection.filter((id) => docStore.doc.nodes[id]?.type === "page"));
   const dimPageIds = editing
-    ? docStore.doc.rootIds.filter((id) => id !== ui.activePageId && docStore.doc.nodes[id]?.type === "page")
+    ? docStore.doc.rootIds.filter(
+        (id) => id !== ui.activePageId && !selectedPageSet.has(id) && docStore.doc.nodes[id]?.type === "page",
+      )
     : undefined;
 
   // 网格层：视口辅助物，独立画布，永远在文档之下
@@ -513,6 +517,8 @@ function draw() {
 
   backend.beginFrame(vp);
   drawDocument(backend, docStore.doc, {
+    // 画布生效主题：预览优先，其次文档默认；画板 / 页面自身的覆盖在遍历里生效
+    theme: ui.theme,
     hideTextId: textEdit.value?.id,
     hidePathId: pen.vectorDrag?.preview && pen.pathEdit ? pen.pathEdit.id : undefined,
     movePreview,
@@ -540,9 +546,9 @@ function draw() {
   ctx.clearRect(0, 0, vp.width, vp.height);
 
   // 只读信息层：悬停容器子元素边界、选中量距、多选整体虚线框
-  // 框选与拖标尺参考线也属于手势（不写 drag），统一按 busy 收口
+  // 框选也属于手势（不写 drag），统一按 busy 收口
   const busyGesture =
-    Boolean(drag) || Boolean(marquee) || Boolean(guideDrag) ||
+    Boolean(drag) || Boolean(marquee) ||
     Boolean(pen.pathEdit) || Boolean(pen.draft) || Boolean(ui.cropNodeId) || Boolean(textEdit.value);
   paintInfoOverlays(ctx, vp, {
     editing,
@@ -571,7 +577,7 @@ function draw() {
     if (frame) {
       drawGradientHandles(ctx, vp, frame, {
         active: gradientGesture.activeHandle(),
-        colorOf: (color) => resolvePaint(docStore.doc, color) ?? "#000000",
+        colorOf: (color) => resolvePaint(docStore.doc, color, themeOf(docStore.doc, ui.selection[0])) ?? "#000000",
       });
     }
   }
@@ -587,14 +593,8 @@ function draw() {
   }
 
   const activePageNode = ui.activePageId ? docStore.doc.nodes[ui.activePageId] : null;
-  if (editing) {
-    drawRulers(ctx, vp, activePageNode ?? null, selectionWorldBounds());
-    if (guidesVisible.value) {
-      const preview = guideDrag
-        ? { axis: guideDrag.axis, world: guideDrag.axis === "x" ? guideDrag.world.x : guideDrag.world.y }
-        : null;
-      drawGuidesOverlay(ctx, vp, activePageNode ?? null, preview);
-    }
+  if (editing && guidesVisible.value) {
+    drawGuidesOverlay(ctx, vp, activePageNode ?? null);
   }
 
   if (marquee?.active) {
@@ -815,26 +815,6 @@ function startLabelRename(node: DocNode) {
   });
 }
 
-/** 参考线写进页面（页面本地坐标；1px 内视为同一条） */
-function commitGuide(axis: "x" | "y", world: { x: number; y: number }): void {
-  // 指针在哪个页面就落到哪个页面，取不到才回落活动页
-  const pageId = pageAt(world.x, world.y) ?? ui.activePageId;
-  const page = pageId ? docStore.doc.nodes[pageId] : null;
-  if (!page || page.type !== "page") return;
-  const current = page.guides ?? { x: [], y: [] };
-  const local = axis === "x" ? world.x - page.x : world.y - page.y;
-  const list = axis === "x" ? [...current.x] : [...current.y];
-  if (list.some((value) => Math.abs(value - local) <= 1)) return;
-  list.push(Math.round(local * 10) / 10);
-  dispatch(
-    {
-      type: "node.update",
-      params: { nodeId: page.id, patch: { guides: axis === "x" ? { ...current, x: list } : { ...current, y: list } } },
-    },
-    "参考线",
-  );
-}
-
 function removeGuide(axis: "x" | "y", index: number): void {
   const page = ui.activePageId ? docStore.doc.nodes[ui.activePageId] : null;
   if (!page?.guides) return;
@@ -845,7 +825,7 @@ function removeGuide(axis: "x" | "y", index: number): void {
   dispatch({ type: "node.update", params: { nodeId: page.id, patch: { guides: next } } }, "删除参考线");
 }
 
-/** 框选命中：当前层级、可见、未锁定，包围盒相交即选 */
+/** 框选命中：跨画板/非活动画板选画板，否则优先选活动页内图层 */
 function updateMarqueeSelection(): void {
   if (!marquee) return;
   const a = screenToWorld(vp, marquee.startX, marquee.startY);
@@ -856,9 +836,12 @@ function updateMarqueeSelection(): void {
     width: Math.abs(b.x - a.x),
     height: Math.abs(b.y - a.y),
   };
-  const levelId = ui.instanceContext.length ? ui.instanceContext.at(-1)! : ui.activePageId;
-  const hits = marqueeHits(docStore.doc, levelId, rect);
-  select(marquee.additive ? [...new Set([...marquee.base, ...hits])] : hits);
+  select(
+    resolveMarqueeSelection(docStore.doc, ui.activePageId, ui.instanceContext, rect, {
+      additive: marquee.additive,
+      base: marquee.base,
+    }),
+  );
 }
 
 /** F2：重命名选中图层（输入框浮在图层左上角，和页面改名同一套提交逻辑） */
@@ -935,21 +918,37 @@ function onContextMenu(e: MouseEvent): void {
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
   const position = { x: e.clientX, y: e.clientY };
+  const multiSelectedPages =
+    ui.selection.length > 1 && ui.selection.every((id) => docStore.doc.nodes[id]?.type === "page")
+      ? [...ui.selection]
+      : null;
   // 标题画在节点矩形之外，hitTest 打不到：按标签命中补一条，右键标题同样弹菜单
   const label = rootLabelAtPointer(vp, ctx, sx, sy, Boolean(pen.draft));
   if (label) {
-    if (rootLabelMenuKind(label) === "page") openPageMenu(label.id, position);
-    else openNodeMenu(label.id, position);
+    if (rootLabelMenuKind(label) === "page") {
+      if (multiSelectedPages && multiSelectedPages.includes(label.id)) openPagesMenu(multiSelectedPages, position);
+      else openPageMenu(label.id, position);
+    } else {
+      openNodeMenu(label.id, position);
+    }
     return;
   }
   const world = screenToWorld(vp, sx, sy);
   const hit = hitTest(vp, world.x, world.y);
   if (!hit) {
+    if (multiSelectedPages) {
+      openPagesMenu(multiSelectedPages, position);
+      return;
+    }
     closeContextMenu();
     return;
   }
-  if (hit.id === hit.pageId || hit.inactive) openPageMenu(hit.pageId, position);
-  else openNodeMenu(hit.id, position);
+  if (hit.id === hit.pageId || hit.inactive) {
+    if (multiSelectedPages && multiSelectedPages.includes(hit.pageId)) openPagesMenu(multiSelectedPages, position);
+    else openPageMenu(hit.pageId, position);
+  } else {
+    openNodeMenu(hit.id, position);
+  }
 }
 
 function onDoubleClick(e: MouseEvent) {
@@ -1286,7 +1285,14 @@ const pasteDeps: PasteDeps = {
   containerAt: (x, y) => containerAt(x, y),
 };
 
-const onCanvasDrop = (e: DragEvent) => dropImages(e, imageDeps, canvasRef.value);
+const onCanvasDrop = (e: DragEvent) => {
+  // 分流必须同步：drop 的默认行为（打开文件）等不到 await 之后
+  if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("application/x-sqraft-icon")) {
+    void dropIcon(e, imageDeps, canvasRef.value, iconPanelUi.size);
+    return;
+  }
+  dropImages(e, imageDeps, canvasRef.value);
+};
 const onImagePicked = (e: Event) => readPickedFiles(e, imageDeps);
 
 /* ---------------- 图片裁切 ---------------- */
@@ -1300,6 +1306,8 @@ function toggleCrop(nodeId: NodeId | null): void {
 
 
 function onPointerDown(e: PointerEvent) {
+  // 右键完全交给 contextmenu 处理，不触发选区变更、框选或拖拽
+  if (e.button === 2) return;
   // 切页后同一次双击的第二下：位置不变但视口已经变了，旧坐标失效，直接吞掉
   const downRect = canvasRef.value?.getBoundingClientRect();
   if (downRect && swallowRepeatClick(e.clientX - downRect.left, e.clientY - downRect.top)) return;
@@ -1327,13 +1335,7 @@ function onPointerDown(e: PointerEvent) {
     offsetY: 0,
   };
 
-  // 标尺区按下：拖出参考线（横线来自顶部标尺，竖线来自左侧标尺）
-  if (e.button === 0 && ui.mode === "edit" && (sx < RULER_SIZE || sy < RULER_SIZE)) {
-    guideDrag = { axis: sy < RULER_SIZE ? "y" : "x", world: { x: w.x, y: w.y } };
-    dragging.value = true;
-    markDirty();
-    return;
-  }
+  // 标尺已移除（ADR-0041）：画布左上角不再是参考线的创建入口
 
   // 拖动模式：任意处拖动都是平移（包括页面与图层上方）
   if (ui.mode === "pan") {
@@ -1343,8 +1345,8 @@ function onPointerDown(e: PointerEvent) {
     return;
   }
 
-  // 编辑模式：中键不再平移（视图操作属于拖动模式）
-  if (e.button === 1) return;
+  // 编辑模式只响应左键（中键/侧键等非主按键不触发选择、框选或拖拽）
+  if (e.button !== 0) return;
 
   // 裁切模式：图内拖动 = 移动裁切窗口，抓手柄 = 缩放裁切范围，点图外 = 退出
   if (ui.cropNodeId) {
@@ -1407,15 +1409,31 @@ function onPointerDown(e: PointerEvent) {
   //      放在旋转热区与缩放手柄之前：标签是刻意的目标，左上角不该被热区抢走。
   const label = rootLabelAtPointer(vp, ctx, sx, sy, Boolean(pen.draft));
   if (label) {
-    beginRootLabelDrag(label, { setActivePage: (id) => setActivePage(id, false) });
+    if (label.type === "page" && e.shiftKey) {
+      const next = new Set(ui.selection.filter((id) => docStore.doc.nodes[id]?.type === "page"));
+      if (next.has(label.id)) next.delete(label.id);
+      else next.add(label.id);
+      select([...next]);
+      markDirty();
+      return;
+    }
+    const keepMultiPages =
+      label.type === "page" &&
+      ui.selection.length > 1 &&
+      ui.selection.includes(label.id) &&
+      ui.selection.every((id) => docStore.doc.nodes[id]?.type === "page");
+    if (!keepMultiPages) {
+      beginRootLabelDrag(label, { setActivePage: (id) => setActivePage(id, false) });
+    }
+    const moveIds = keepMultiPages ? ui.selection : [label.id];
     drag = {
       ...base,
       startX: w.x,
       startY: w.y,
       mode: "move",
-      guide: guideContextFor([label.id]),
+      guide: guideContextFor(moveIds),
       guideKey: null,
-      snapRects: snapRectsOf([label.id]),
+      snapRects: snapRectsOf(moveIds),
     };
     markDirty();
     return;
@@ -1548,9 +1566,23 @@ function onPointerDown(e: PointerEvent) {
     return;
   }
   if (hit.inactive) {
-    // 点另一页 = 切页 + 适配该页；不顺势拖动，避免误移整页
-    activatePage(hit.pageId);
-    notePageSwitchClick(sx, sy);
+    if (e.shiftKey) {
+      const next = new Set(ui.selection.filter((id) => docStore.doc.nodes[id]?.type === "page"));
+      if (next.has(hit.pageId)) next.delete(hit.pageId);
+      else next.add(hit.pageId);
+      select([...next]);
+      markDirty();
+      return;
+    }
+    // 两段式交互：首次单击仅选中该画板（不跳视口）；已单选该画板时再次点击或双击才切为活动页进入编辑
+    if (ui.selection.length === 1 && ui.selection[0] === hit.pageId) {
+      activatePage(hit.pageId);
+      notePageSwitchClick(sx, sy);
+    } else {
+      ui.instanceContext = [];
+      select([hit.pageId]);
+      markDirty();
+    }
     return;
   }
   // 在实例上下文里点了上下文之外的节点：先退出上下文
@@ -1680,12 +1712,6 @@ function updateMoveDrag() {
 function onPointerMove(e: PointerEvent) {
   const pointerRect = canvasRef.value?.getBoundingClientRect();
   if (pointerRect) lastPointer = { x: e.clientX - pointerRect.left, y: e.clientY - pointerRect.top };
-  if (guideDrag) {
-    const world = screenToWorld(vp, e.clientX - (pointerRect?.left ?? 0), e.clientY - (pointerRect?.top ?? 0));
-    guideDrag = { axis: guideDrag.axis, world };
-    markDirty();
-    return;
-  }
   if (marquee) {
     marquee.x = e.clientX - (pointerRect?.left ?? 0);
     marquee.y = e.clientY - (pointerRect?.top ?? 0);
@@ -2044,19 +2070,6 @@ function onPointerUp(e: PointerEvent) {
     const sx = e.clientX - (rect?.left ?? 0);
     const sy = e.clientY - (rect?.top ?? 0);
     gradientGesture.end({ x: sx, y: sy }, e.pointerId);
-    return;
-  }
-  if (guideDrag) {
-    const rect = canvasRef.value?.getBoundingClientRect();
-    const sx = rect ? e.clientX - rect.left : 0;
-    const sy = rect ? e.clientY - rect.top : 0;
-    // 拖回标尺里松手 = 取消
-    const inRuler = sx < RULER_SIZE || sy < RULER_SIZE;
-    const pending = guideDrag;
-    guideDrag = null;
-    dragging.value = false;
-    if (!inRuler) commitGuide(pending.axis, pending.world);
-    markDirty();
     return;
   }
   if (marquee) {
@@ -2453,7 +2466,7 @@ onMounted(() => {
   gridCtx = gridCanvasRef.value!.getContext("2d");
   const docCtx = docCanvasRef.value!.getContext("2d");
   if (docCtx) backend = new Canvas2DBackend(docCtx);
-  hooks.getScreenshot = async (region) => {
+  hooks.getScreenshot = async (region, theme) => {
     // 离屏重绘文档，不包含选中框、参考线、插槽占位等 UI 叠加层
     const off = document.createElement("canvas");
     const offCtx = off.getContext("2d");
@@ -2472,7 +2485,8 @@ onMounted(() => {
     const offBackend = new Canvas2DBackend(offCtx);
     offBackend.beginFrame(vp);
     drawDocument(offBackend, docStore.doc, {
-      // 截图与画布同一视口：视口外的根同样不必画
+      // 截图与画布同一视口：视口外的根同样不必画；主题跟画布（含预览），工具可显式覆盖
+      theme: theme ?? ui.theme,
       cull: viewportCull(),
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
@@ -2516,6 +2530,7 @@ onMounted(() => {
       pageId: pageId ?? undefined,
       nodeIds,
       scale: request.scale,
+      theme: ui.theme,
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
       ensureImage: ensureAssetDecoded,
@@ -2551,6 +2566,7 @@ onMounted(() => {
       pageId: pageId ?? undefined,
       nodeIds: request.nodeIds,
       scale: 1,
+      theme: ui.theme,
       resolveImage: (assetId) => imageFor(assetId),
       resolveLinkedImage: (url) => linkedImage(url),
       ensureImage: ensureAssetDecoded,
@@ -2564,6 +2580,32 @@ onMounted(() => {
   };
   hooks.insertInstance = insertInstance;
   hooks.getViewport = () => ({ x: vp.x, y: vp.y, width: vp.width, height: vp.height, zoom: vp.zoom });
+  // 切标签：先把进行中的编辑落进**当前**文档，再交给会话层换 store
+  hooks.prepareTabSwitch = () => {
+    commitEditors();
+    if (pen.draft) finishDraft(pen, penDeps, false);
+    pen.pathEdit = null;
+    pen.vectorDrag = null;
+    pageRename.value = null;
+    ui.cropNodeId = null;
+    drag = null;
+    preview = null;
+    resizePreview = null;
+    vectorPreview = null;
+    guideLines = [];
+    gapMarks = [];
+    dragging.value = false;
+    clearHover();
+    markDirty();
+  };
+  // 切回来还原视口：不重新适配，否则用户刚调好的构图会跳
+  hooks.restoreViewport = ({ x, y, zoom }) => {
+    vp.x = x;
+    vp.y = y;
+    vp.zoom = zoom;
+    zoomPct.value = Math.round(zoom * 100);
+    markDirty();
+  };
   hooks.revealAgentActivity = () => {
     const pageId = agentActivity.pageId;
     const bounds = unionRects(agentActivity.rects);
@@ -2666,6 +2708,12 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  // 画布会随"回到 Home"被卸载：留下旧闭包会让下一次切标签在已卸载的画布上收尾/截图
+  hooks.prepareTabSwitch = () => {};
+  hooks.restoreViewport = () => {};
+  hooks.getViewport = () => null;
+  hooks.fitActivePage = () => {};
+  hooks.getScreenshot = async () => "";
   document.fonts.removeEventListener("loadingdone", bumpRenderEpoch);
   if (settleTimer) clearTimeout(settleTimer);
   backend?.clearEffectCache();
