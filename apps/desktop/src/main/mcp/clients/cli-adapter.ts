@@ -198,12 +198,10 @@ async function spawnCommand(
       env: ctx.env,
       shell: false,
       windowsHide: true,
+      // POSIX：独立进程组。CLI 往往会再 fork 子进程，超时时必须连它们一起杀。
+      detached: !isWin,
       windowsVerbatimArguments: win?.windowsVerbatimArguments ?? false,
     });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeoutMs);
 
     const finish = (code: number | null) => {
       if (settled) return;
@@ -211,6 +209,39 @@ async function spawnCommand(
       clearTimeout(timer);
       resolve({ code, stdout: tail(stdout), stderr: tail(stderr), timedOut });
     };
+
+    /** 杀掉整棵进程树：只杀直接子进程的话，孙进程仍攥着 stdio 管道。 */
+    const killTree = () => {
+      if (!child.pid) return;
+      if (isWin) {
+        // cmd.exe 被杀不会带走它启动的 node；/t 连子进程，/f 强制
+        spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+          stdio: "ignore",
+          windowsHide: true,
+        }).unref();
+        return;
+      }
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // 已经退出
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree();
+      // 不等 close：孙进程可能还持有管道，close 会被拖到它们自然退出；
+      // 这里主动断开并结算，避免整个调用挂住。
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+      finish(null);
+    }, timeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout = (stdout + chunk.toString("utf8")).slice(-OUTPUT_LIMIT * 2);
