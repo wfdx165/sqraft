@@ -7,6 +7,7 @@ import { onBeforeUnmount, onMounted } from "vue";
 import { closeSettings, SETTINGS_SECTIONS, settingsUi, type SettingsSection } from "../settings";
 import { t } from "../i18n";
 import GeneralSection from "./settings/GeneralSection.vue";
+import AccountSection from "./settings/AccountSection.vue";
 import NetworkSection from "./settings/NetworkSection.vue";
 import AdvancedSection from "./settings/AdvancedSection.vue";
 import McpSetupPanel from "./McpSetupPanel.vue";
@@ -14,6 +15,7 @@ import ShortcutsPanel from "./ShortcutsPanel.vue";
 
 const LABEL_KEYS: Record<SettingsSection, Parameters<typeof t>[0]> = {
   general: "settings.section.general",
+  account: "account.settings.title",
   network: "settings.section.network",
   mcp: "mcp.title",
   shortcuts: "shortcuts.title",
@@ -51,6 +53,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
         <div class="content">
           <GeneralSection v-show="settingsUi.section === 'general'" />
+          <AccountSection v-show="settingsUi.section === 'account'" />
           <NetworkSection v-show="settingsUi.section === 'network'" />
           <McpSetupPanel v-show="settingsUi.section === 'mcp'" embedded />
           <ShortcutsPanel v-show="settingsUi.section === 'shortcuts'" embedded />

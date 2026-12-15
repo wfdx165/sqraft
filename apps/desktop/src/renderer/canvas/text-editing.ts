@@ -19,6 +19,8 @@ import { worldToScreen, type Viewport } from "@sqraft/render";
 import { dispatch, docStore, select, ui } from "../store";
 import { textSizeOf } from "../text-metrics";
 import { t } from "../i18n";
+import { accountCanEdit } from "../account";
+import { notifyEditBlocked } from "../edit-guard";
 
 export interface TextEditState {
   id: NodeId;
@@ -94,6 +96,10 @@ export function useTextEditing(vp: Viewport, markDirty: () => void) {
   }
 
   function startTextEdit(node: DocNode, selectAll = false): void {
+    if (!accountCanEdit.value) {
+      notifyEditBlocked();
+      return;
+    }
     const r = worldRect(docStore.doc, node.id);
     if (!r) return;
     const a = worldToScreen(vp, r.x, r.y);

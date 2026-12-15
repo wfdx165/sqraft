@@ -30,6 +30,8 @@ export interface ReconcileResult {
   /** 要写回的偏好（字段为 undefined = 删除） */
   patch: Partial<UpdatePreferences>;
   removeZip: boolean;
+  /** 需要删除的更新产物对应版本（Windows 用来定位安装器 exe；macOS 可忽略） */
+  removeArtifactVersion: string | null;
   /** 删除失败回执文件 */
   clearFailure: boolean;
   /** 需要展示的错误文案（未翻译）；正常为 null */
@@ -77,6 +79,7 @@ export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
       },
       patch: { ...CLEAR_READY, failedVersion },
       removeZip: true,
+      removeArtifactVersion: failedVersion,
       clearFailure: true,
       message: { key: "update.rollback", params: { failed: failedVersion, current: currentVersion } },
       prompt: { key: "update.rollbackPrompt", params: { failed: failedVersion } },
@@ -90,6 +93,7 @@ export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
       state: idle(currentVersion),
       patch: { ...CLEAR_READY },
       removeZip: true,
+      removeArtifactVersion: ready,
       clearFailure: false,
       message: null,
       prompt: null,
@@ -102,6 +106,7 @@ export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
       state: idle(currentVersion),
       patch: { ...CLEAR_READY },
       removeZip: false,
+      removeArtifactVersion: null,
       clearFailure: false,
       message: null,
       prompt: null,
@@ -121,6 +126,7 @@ export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
       },
       patch: prefs.readySince ? {} : { readySince: readyAt },
       removeZip: false,
+      removeArtifactVersion: null,
       clearFailure: false,
       message: null,
       prompt: null,
@@ -131,6 +137,7 @@ export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
     state: idle(currentVersion),
     patch: {},
     removeZip: false,
+    removeArtifactVersion: null,
     clearFailure: false,
     message: null,
     prompt: null,

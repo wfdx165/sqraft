@@ -23,6 +23,9 @@ import {
   type NetworkSaveResult,
   type NetworkState,
   type NetworkTestResult,
+  type AccountActionResult,
+  type AccountSnapshot,
+  type AccountTransitionRequest,
   type OpenFileResult,
   type OverwriteChoice,
   type RecentEntry,
@@ -118,6 +121,31 @@ const api: SqraftApi = {
     state: () => ipcRenderer.invoke(CHANNELS.networkState) as Promise<NetworkState>,
     set: (input: NetworkSaveInput) => ipcRenderer.invoke(CHANNELS.networkSet, input) as Promise<NetworkSaveResult>,
     test: () => ipcRenderer.invoke(CHANNELS.networkTest) as Promise<NetworkTestResult>,
+  },
+  account: {
+    state: () => ipcRenderer.invoke(CHANNELS.accountState) as Promise<AccountSnapshot>,
+    onChanged: (handler: (snapshot: AccountSnapshot) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, snapshot: AccountSnapshot) => handler(snapshot);
+      ipcRenderer.on(CHANNELS.accountChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.accountChanged, listener);
+    },
+    beginLogin: () => ipcRenderer.invoke(CHANNELS.accountLoginBegin) as Promise<AccountActionResult>,
+    reopenBrowser: () => ipcRenderer.invoke(CHANNELS.accountLoginReopen) as Promise<AccountActionResult>,
+    submitCode: (code: string) =>
+      ipcRenderer.invoke(CHANNELS.accountLoginCode, code) as Promise<AccountActionResult>,
+    cancelLogin: () => ipcRenderer.invoke(CHANNELS.accountLoginCancel) as Promise<AccountSnapshot>,
+    retry: () => ipcRenderer.invoke(CHANNELS.accountRetry) as Promise<AccountActionResult>,
+    logout: () => ipcRenderer.invoke(CHANNELS.accountLogout) as Promise<AccountActionResult>,
+    openCenter: () => ipcRenderer.invoke(CHANNELS.accountOpenCenter) as Promise<void>,
+    openDevices: () => ipcRenderer.invoke(CHANNELS.accountOpenDevices) as Promise<void>,
+    openPrivacy: () => ipcRenderer.invoke(CHANNELS.accountOpenPrivacy) as Promise<void>,
+    onTransition: (handler: (request: AccountTransitionRequest) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, request: AccountTransitionRequest) => handler(request);
+      ipcRenderer.on(CHANNELS.accountTransition, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.accountTransition, listener);
+    },
+    finishTransition: (id: number, ok: boolean) =>
+      ipcRenderer.send(CHANNELS.accountTransitionResult, { id, ok }),
   },
   menu: {
     onCommand: (handler: (action: string) => void) => {

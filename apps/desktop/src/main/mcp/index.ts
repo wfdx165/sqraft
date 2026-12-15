@@ -326,6 +326,23 @@ export async function startMcp(version: string): Promise<void> {
   await startServer();
 }
 
+/**
+ * 账号状态驱动 MCP 生命周期：未登录 / 锁定不监听；只读仍然监听（写工具在渲染层拦）。
+ * 退出或切换账号后由这里 stop + start，agent 需要重新连接。
+ */
+export async function syncMcpWithAccount(state: { signedIn: boolean; locked: boolean }): Promise<void> {
+  if (state.signedIn && !state.locked) {
+    if (runtime) return;
+    await startMcp(app.getVersion());
+    return;
+  }
+  if (!runtime) return;
+  await runtime.close();
+  runtime = null;
+  startError = null;
+  broadcastStatus();
+}
+
 /** 改端口：null = 自动模式；数字 = 严格使用。会重启服务并断开所有现有会话。 */
 export async function setMcpPort(port: unknown): Promise<McpSetupInfo> {
   if (port !== null && !isValidPort(port)) {

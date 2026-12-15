@@ -148,6 +148,8 @@ const repo = updateConfig.repo;
 if (!/^[^/\s]+\/[^/\s]+$/.test(repo)) fail(`update.config.json 的 repo 不合法：${repo}`);
 const tag = `v${version}`;
 const notesPath = join(repoRoot, "docs/releases", `${tag}.md`);
+/** 发布说明的规范上限（docs/releasing.md 第 2 节）；超了只提示，不拦发版。 */
+const RELEASE_NOTES_MAX_LINES = 40;
 
 /* ---------- 基础工具 ---------- */
 
@@ -182,6 +184,12 @@ function localProblems({ requireNotes }) {
     if (!notes.trim()) {
       problems.push(
         `缺少发布说明 ${notesPath}（或内容为空）；复制 docs/releases/ 里最新的那份改名后填写（正文用英文）`,
+      );
+    } else if (notes.split("\n").length > RELEASE_NOTES_MAX_LINES) {
+      // 发布说明是用户文本，不是 changelog；超长只提示不拦（docs/releasing.md 第 2 节）
+      console.warn(
+        `release: 发布说明 ${notes.split("\n").length} 行，规范上限 ${RELEASE_NOTES_MAX_LINES} 行` +
+          "（摘要 + 2–4 个能力分节，细节留在 PR / ADR 里）",
       );
     }
   }

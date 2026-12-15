@@ -1,6 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { buildInstallScript, resolveInstallSupport, type ScriptOptions } from "./install";
+import {
+  buildInstallScript,
+  buildWindowsInstallScript,
+  parseFailedVersion,
+  resolveInstallSupport,
+  updateArtifactPath,
+  windowsInstallPathsOf,
+  type ScriptOptions,
+} from "./install";
 
 const writable = async () => true;
 
@@ -32,7 +40,7 @@ describe("更新支持判定", () => {
     expect(support.mode).toBe("none");
   });
 
-  it("打包后的 Windows 只提示、不安装", async () => {
+  it("打包后的 Windows 目录可写 → 静默安装", async () => {
     const support = await resolveInstallSupport({
       packaged: true,
       platform: "win32",
@@ -40,9 +48,21 @@ describe("更新支持判定", () => {
       executable: "C:\\Users\\me\\AppData\\Local\\Programs\\Sqraft\\Sqraft.exe",
       isWritable: writable,
     });
+    expect(support.mode).toBe("install");
+    expect(support.appPath).toBe("C:\\Users\\me\\AppData\\Local\\Programs\\Sqraft");
+  });
+
+  it("Windows 安装目录不可写（所有用户安装）→ 只提示", async () => {
+    const support = await resolveInstallSupport({
+      packaged: true,
+      platform: "win32",
+      arch: "x64",
+      executable: "C:\\Program Files\\Sqraft\\Sqraft.exe",
+      isWritable: async () => false,
+    });
     expect(support.mode).toBe("notify");
-    expect(support.reason).toBe("");
-    expect(support.appPath).toBeNull();
+    expect(support.reason).not.toBe("");
+    expect(support.appPath).toBe("C:\\Program Files\\Sqraft");
   });
 
   it("macOS arm64 且可写 → 就地安装", async () => {
@@ -111,5 +131,35 @@ describe("安装脚本", () => {
     const script = buildInstallScript(scriptOptions({ expectedArch: "x64" }));
     const result = spawnSync("/bin/sh", ["-n"], { input: script, encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
+  });
+});
+
+describe("Windows 安装脚本与回执", () => {
+  it("失败回执写纯版本号，不再写 JSON", () => {
+    const paths = windowsInstallPathsOf("/tmp/userData", "0.2.0");
+    const script = buildWindowsInstallScript({
+      ...paths,
+      pid: 42,
+      version: "0.2.0",
+      installDir: "C:\\Program Files\\Sqraft",
+      appExe: "C:\\Program Files\\Sqraft\\Sqraft.exe",
+    });
+    expect(script).toContain("Set-Content -Path $failed -Value $version -Encoding UTF8");
+    expect(script).not.toContain("ConvertTo-Json");
+    // /D= 必须原样跟在 /S 后面（NSIS 规则）
+    expect(script).toContain('"/S /D=$installDir"');
+  });
+
+  it("parseFailedVersion 兼容纯文本与旧 JSON 回执", () => {
+    expect(parseFailedVersion("0.2.0\n")).toBe("0.2.0");
+    expect(parseFailedVersion('{"version":"0.2.0","error":"installer exit 1"}')).toBe("0.2.0");
+    expect(parseFailedVersion("  ")).toBeNull();
+    expect(parseFailedVersion('{"error":"no version"}')).toBe('{"error":"no version"}');
+  });
+
+  it("跨平台清理路径：Windows 按版本定位安装器，其它回退 update.zip", () => {
+    expect(updateArtifactPath("win32", "C:\\data", "0.2.0")).toMatch(/updates[\\/]Sqraft-0\.2\.0-windows-x64-setup\.exe$/);
+    expect(updateArtifactPath("win32", "C:\\data", null)).toMatch(/updates[\\/]update\.zip$/);
+    expect(updateArtifactPath("darwin", "/data", "0.2.0")).toBe("/data/updates/update.zip");
   });
 });

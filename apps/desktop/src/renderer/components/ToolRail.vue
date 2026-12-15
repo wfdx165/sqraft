@@ -7,6 +7,7 @@
  */
 import { computed } from "vue";
 import { docStore, switchMode, ui, type ToolKind } from "../store";
+import { accountCanEdit } from "../account";
 import { keyLabel, type ActionId } from "../shortcuts";
 import { vTip } from "../tooltip";
 import { t } from "../i18n";
@@ -30,8 +31,11 @@ const hasPage = computed(() => {
   return docStore.doc.rootIds.some((id) => docStore.doc.nodes[id]?.type === "page");
 });
 
+const editable = computed(() => accountCanEdit.value);
+
 function pickTool(kind: ToolKind): void {
   if (!hasPage.value) return;
+  if (kind !== "select" && !editable.value) return;
   switchMode("edit");
   ui.tool = kind;
 }
@@ -66,7 +70,7 @@ function pickTool(kind: ToolKind): void {
         :key="tool.kind"
         class="btn"
         :class="{ active: ui.mode === 'edit' && ui.tool === tool.kind }"
-        :disabled="!hasPage"
+        :disabled="!hasPage || (tool.kind !== 'select' && !editable)"
         v-tip="{ label: hasPage ? t(tool.labelKey) : t('toolbar.newPageFirst'), shortcut: keyLabel(tool.action) }"
         @click="pickTool(tool.kind)"
       >

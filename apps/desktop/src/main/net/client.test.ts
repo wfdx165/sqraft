@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 // client.ts 在模块加载时 import electron；测试全部走注入的 transport，不碰真实 net。
 vi.mock("electron", () => ({ net: {}, app: {} }));
@@ -8,6 +8,7 @@ import {
   requestStatus,
   requestStream,
   type HopResult,
+  type RequestOptions,
   type RequestResult,
   type Transport,
 } from "./client";
@@ -90,6 +91,36 @@ describe("逐跳校验与重定向", () => {
     await requestStream("https://a.example/dir/file", {}, transport);
     expect(seen).toEqual(["https://a.example/dir/file", "https://a.example/moved"]);
   });
+
+  it("跨 origin 重定向剥离 Authorization / Cookie，同源保留", async () => {
+    const seen: Array<Record<string, string> | undefined> = [];
+    let hop = 0;
+    const transport: Transport = async (url, options) => {
+      seen.push(options.headers ? { ...options.headers } : undefined);
+      hop += 1;
+      if (hop === 1) return redirect("https://a.example/same");
+      if (hop === 2) return redirect("https://b.example/cross");
+      return { kind: "response", result: response(url.toString()) };
+    };
+    await requestStream(
+      "https://a.example/start",
+      { headers: { Authorization: "Bearer secret", Cookie: "s=1", "X-Trace": "keep" } },
+      transport,
+    );
+    expect(seen[0]?.Authorization).toBe("Bearer secret");
+    expect(seen[1]?.Authorization).toBe("Bearer secret");
+    expect(seen[2]?.Authorization).toBeUndefined();
+    expect(seen[2]?.Cookie).toBeUndefined();
+    expect(seen[2]?.["X-Trace"]).toBe("keep");
+  });
+
+  it("policy 逐跳校验，跨 origin 重定向前拦住", async () => {
+    const { transport, seen } = scripted([redirect("https://evil.example/x")]);
+    await expect(
+      requestStream("https://api.example/x", { policy: (url) => url.origin === "https://api.example" }, transport),
+    ).rejects.toThrow(t("network.hostNotAllowed", { url: "https://evil.example/x" }));
+    expect(seen).toEqual(["https://api.example/x"]);
+  });
 });
 
 describe("响应体上限与中止", () => {
@@ -131,5 +162,40 @@ describe("响应体上限与中止", () => {
     controller.abort();
     await requestStatus("https://a.example/j", { signal: controller.signal }, transport);
     expect(aborted).toBe(true);
+  });
+
+  it("响应头回来之后 signal 中止会掐掉正在读的响应体（超时依赖这条链路）", async () => {
+    let aborted = false;
+    const stream = new PassThrough();
+    const result: RequestResult = {
+      url: "https://a.example/slow",
+      status: 200,
+      headers: {},
+      stream,
+      abort: () => {
+        aborted = true;
+        stream.destroy(new Error("aborted"));
+      },
+    };
+    const { transport } = scripted([{ kind: "response", result }]);
+    const controller = new AbortController();
+    const pending = requestBytes("https://a.example/slow", { signal: controller.signal }, transport);
+    stream.write("partial");
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(aborted).toBe(true);
+  });
+});
+
+describe("POST 表单", () => {
+  it("method 与 body 原样透传给 transport", async () => {
+    const seen: { options?: RequestOptions } = {};
+    const transport: Transport = async (url, options) => {
+      seen.options = options;
+      return { kind: "response", result: response(url.toString()) };
+    };
+    await requestBytes("https://api.example/x", { method: "POST", body: "a=1" }, transport);
+    expect(seen.options?.method).toBe("POST");
+    expect(seen.options?.body).toBe("a=1");
   });
 });

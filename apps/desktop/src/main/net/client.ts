@@ -19,8 +19,10 @@ import { proxyCredentialsFor } from "./credentials";
 export type HopPolicy = (url: URL) => boolean;
 
 export interface RequestOptions {
-  method?: "GET" | "HEAD";
+  method?: "GET" | "HEAD" | "POST";
   headers?: Record<string, string>;
+  /** POST 表单 / 小请求体；字符串按 UTF-8 发送 */
+  body?: string | Uint8Array;
   /** 中止整条链（下载看门狗、`AbortSignal.timeout`） */
   signal?: AbortSignal;
   /** 逐跳校验；拒绝时立即抛错，不发出这一跳 */
@@ -83,6 +85,8 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
       redirect: "manual",
     });
     for (const [key, value] of Object.entries(options.headers ?? {})) request.setHeader(key, value);
+    // 不要手动补 Content-Length：Electron 37 收到手动设置的长度会直接以
+    // net::ERR_INVALID_ARGUMENT 失败；`request.end(body)` 会自己算（2026-12 实测）。
 
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -174,7 +178,13 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
       reject(error);
     }));
 
-    request.end();
+    request.end(
+      options.body === undefined
+        ? undefined
+        : typeof options.body === "string"
+          ? options.body
+          : Buffer.from(options.body),
+    );
   });
 }
 
@@ -183,6 +193,16 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
  * 返回的是**最终响应**，响应体留给调用方（下载要边收边算哈希）。
  * `transport` 只在测试里替换（默认走 Electron `net`）。
  */
+const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);
+
+function stripSensitiveHeaders(options: RequestOptions): RequestOptions {
+  if (!options.headers) return options;
+  const headers = Object.fromEntries(
+    Object.entries(options.headers).filter(([key]) => !SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())),
+  );
+  return { ...options, headers };
+}
+
 export async function requestStream(
   rawUrl: string,
   options: RequestOptions = {},
@@ -196,12 +216,14 @@ export async function requestStream(
   } catch {
     throw new Error(t("network.invalidUrl"));
   }
+  let hopOptions = options;
+  let hopStartedAt = current.origin;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     if (options.policy && !options.policy(current)) {
       throw new Error(t("network.hostNotAllowed", { url: current.toString() }));
     }
-    const next = await transport(current, options, deadline);
+    const next = await transport(current, hopOptions, deadline);
     if (next.kind === "response") {
       wireAbort(next.result, options.signal);
       return next.result;
@@ -218,6 +240,11 @@ export async function requestStream(
     // https → http 的降级单独报：它比"协议不认识"更值得人警惕
     if (!isAcceptableRedirect(current, target)) {
       throw new Error(t("network.redirectInsecure"));
+    }
+    // 跨 origin 重定向绝不携带凭据（Authorization / Cookie / 代理认证）
+    if (target.origin !== hopStartedAt) {
+      hopOptions = stripSensitiveHeaders(hopOptions);
+      hopStartedAt = target.origin;
     }
     current = target;
   }

@@ -65,12 +65,21 @@ let tempSeq = 0;
 /** 每个目标路径当前排队的队尾（只用于排序，不携带结果） */
 const writeQueues = new Map<string, Promise<void>>();
 
-export async function writeFileAtomic(path: string, bytes: Uint8Array): Promise<number> {
+export interface WriteFileOptions {
+  /** POSIX 文件权限（例如账号凭据用 0o600）；Windows 忽略。 */
+  mode?: number;
+}
+
+export async function writeFileAtomic(
+  path: string,
+  bytes: Uint8Array,
+  options: WriteFileOptions = {},
+): Promise<number> {
   const previous = writeQueues.get(path) ?? Promise.resolve();
   // 前一次失败也要继续写：失败由各自的调用方处理，不能卡死后面的保存
   const run = previous.then(
-    () => writeAtomicOnce(path, bytes),
-    () => writeAtomicOnce(path, bytes),
+    () => writeAtomicOnce(path, bytes, options),
+    () => writeAtomicOnce(path, bytes, options),
   );
   const tail = run.then(
     () => undefined,
@@ -83,12 +92,13 @@ export async function writeFileAtomic(path: string, bytes: Uint8Array): Promise<
   return run;
 }
 
-async function writeAtomicOnce(path: string, bytes: Uint8Array): Promise<number> {
+async function writeAtomicOnce(path: string, bytes: Uint8Array, options: WriteFileOptions): Promise<number> {
   const directory = dirname(path);
   await mkdir(directory, { recursive: true });
   const temp = join(directory, `.${basename(path)}.${process.pid}.${++tempSeq}.tmp`);
   try {
-    await writeFile(temp, bytes);
+    if (options.mode === undefined) await writeFile(temp, bytes);
+    else await writeFile(temp, bytes, { mode: options.mode });
     await renameOverwrite(temp, path);
     const info = await stat(path);
     return info.mtimeMs;
