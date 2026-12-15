@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appBundlePathOf, buildInstallScript, installPathsOf, signingTeamOf, type ScriptOptions } from "./install";
-import { compareVersions, isTrustedUpdateUrl, parseLatest, UpdateManifestError } from "./protocol";
+import { compareVersions, isTrustedUpdateUrl, parseApiLatest, parseLatest, UpdateManifestError } from "./protocol";
 
 const sha = "a".repeat(64);
 const asset = (overrides: Record<string, unknown> = {}) => ({
@@ -38,13 +38,20 @@ describe("版本比较", () => {
   });
 });
 
-describe("下载地址白名单", () => {
-  it("只放行 https + GitHub 域名", () => {
-    expect(isTrustedUpdateUrl("https://github.com/a/b/releases/download/v1/x.zip")).toBe(true);
-    expect(isTrustedUpdateUrl("https://objects.githubusercontent.com/abc")).toBe(true);
+describe("下载地址校验", () => {
+  it("默认只放行 HTTPS，不接受任何 http", () => {
+    expect(isTrustedUpdateUrl("https://dl.sqraft.com/x.zip")).toBe(true);
+    expect(isTrustedUpdateUrl("https://evil.example.com/x.zip")).toBe(true);
     expect(isTrustedUpdateUrl("http://github.com/a/b")).toBe(false);
-    expect(isTrustedUpdateUrl("https://evil.example.com/x.zip")).toBe(false);
-    expect(isTrustedUpdateUrl("https://github.com.evil.com/x.zip")).toBe(false);
+    expect(isTrustedUpdateUrl("http://127.0.0.1:8080/x.zip")).toBe(false);
+    expect(isTrustedUpdateUrl("http://localhost:8080/x.zip")).toBe(false);
+  });
+
+  it("显式开启 allowLocalHttp 时才放行本机 HTTP（仅 dev / 测试）", () => {
+    const options = { allowLocalHttp: true };
+    expect(isTrustedUpdateUrl("http://127.0.0.1:8080/x.zip", options)).toBe(true);
+    expect(isTrustedUpdateUrl("http://localhost:8080/x.zip", options)).toBe(true);
+    expect(isTrustedUpdateUrl("http://evil.example.com/x.zip", options)).toBe(false);
   });
 });
 
@@ -99,16 +106,66 @@ describe("latest.json 校验", () => {
     ).toBe("update.manifestAsset");
   });
 
-  it("非白名单地址的资产不算数", () => {
+  it("非 HTTPS 的资产不算数", () => {
     expect(
       errorKey(() =>
-        parseLatest({ version: "0.1.0", assets: { "mac-arm64": asset({ url: "https://evil.example.com/a.zip" }) } }),
+        parseLatest({ version: "0.1.0", assets: { "mac-arm64": asset({ url: "http://evil.example.com/a.zip" }) } }),
       ),
     ).toBe("update.manifestAsset");
   });
 
+  it("只有 win-x64 资产也接受", () => {
+    const manifest = parseLatest({ version: "0.1.0", assets: { "win-x64": asset() } });
+    expect(manifest.assets["win-x64"].sha256).toBe(sha);
+  });
+
   it("非对象清单给出明确错误码", () => {
     expect(errorKey(() => parseLatest(null))).toBe("update.manifestNotObject");
+  });
+});
+
+describe("API 清单适配", () => {
+  it("Unix 秒转 ISO，notes / min_os 可为 null", () => {
+    const manifest = parseApiLatest({
+      version: "0.1.0",
+      published_at: 1_800_000_000,
+      notes: null,
+      min_os: null,
+      assets: { "mac-arm64": asset() },
+    });
+    expect(manifest?.version).toBe("0.1.0");
+    expect(manifest?.publishedAt).toBe(new Date(1_800_000_000 * 1000).toISOString());
+    expect(manifest?.notes).toBeNull();
+    expect(manifest?.minOS).toBeNull();
+  });
+
+  it("data = null 表示没有清单", () => {
+    expect(parseApiLatest(null)).toBeNull();
+  });
+
+  it("非法 / 超范围的 published_at 退化为 null，不抛 RangeError", () => {
+    const manifest = parseApiLatest({
+      version: "0.1.0",
+      published_at: 1e20,
+      notes: null,
+      min_os: null,
+      assets: { "mac-arm64": asset() },
+    });
+    expect(manifest?.publishedAt).toBeNull();
+  });
+
+  it("本机 HTTP 资产默认被拒，允许 allowLocalHttp 时接受", () => {
+    const raw = {
+      version: "0.1.0",
+      published_at: 1_800_000_000,
+      notes: null,
+      min_os: null,
+      assets: { "mac-arm64": asset({ url: "http://127.0.0.1:8080/Sqraft.zip" }) },
+    };
+    expect(() => parseApiLatest(raw)).toThrow(UpdateManifestError);
+    expect(parseApiLatest(raw, { allowLocalHttp: true })?.assets["mac-arm64"]?.url).toBe(
+      "http://127.0.0.1:8080/Sqraft.zip",
+    );
   });
 });
 

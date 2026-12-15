@@ -12,36 +12,23 @@ import * as view from "./view";
 import * as icons from "./icons";
 import type { Handler } from "../types";
 
-export const MUTATING_TOOLS: ReadonlySet<string> = new Set([
-  "define_token",
-  "rename_token",
-  "delete_token",
-  "create_page",
-  "create_page_group",
-  "update_page_group",
-  "delete_page_group",
-  "assign_pages_to_group",
-  "create_node",
-  "create_nodes",
-  "create_instance",
-  "define_property",
-  "set_instance_prop",
-  "fill_slot",
-  "swap_instance",
-  "detach_instance",
-  "update_node",
-  "move_node",
-  "delete_node",
-  "group_nodes",
-  "arrange_nodes",
-  "duplicate_node",
-  "boolean_op",
-  "convert_to_path",
-  "set_interaction",
-  "remove_interaction",
-  "import_svg",
-  "insert_icon",
-  "replace_props",
+/**
+ * 只读工具白名单。写工具不再手工枚举：`MUTATING_TOOLS` 默认包含所有不在白名单里的
+ * handler，新增写工具时自动被只读门拦住（fail-closed）。
+ */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "app_state",
+  "app_info",
+  "read_document",
+  "search_nodes",
+  "get_selection",
+  "list_interactions",
+  "audit_props",
+  "get_tokens",
+  "inspect_layout",
+  "export_as",
+  "search_icons",
+  "screenshot",
 ]);
 
 export const handlers: Record<string, Handler> = {
@@ -90,3 +77,7 @@ export const handlers: Record<string, Handler> = {
   "insert_icon": icons.handleInsertIcon,
   "screenshot": view.handleScreenshot,
 };
+
+export const MUTATING_TOOLS: ReadonlySet<string> = new Set(
+  Object.keys(handlers).filter((name) => !READ_ONLY_TOOLS.has(name)),
+);

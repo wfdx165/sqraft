@@ -1,9 +1,9 @@
 /**
  * 更新协议（纯函数，不碰 Electron / 文件系统，可在 Node 下直接测试）：
- * `latest.json` 的形状校验、版本比较、下载地址白名单。
+ * 清单形状校验、版本比较、下载地址校验。
  *
- * 信任根只有 GitHub 仓库这一个：地址必须是 https，且主机属于 github.com
- * 或它的资产 CDN（`*.githubusercontent.com`，Release 资产会被重定向到那里）。
+ * 信任链是 HTTPS + `sha256` + 替换前的 `codesign` / Team 校验；
+ * 不再按域名白名单限制下载地址（只拒绝非 HTTPS 与非本机 HTTP）。
  */
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 
@@ -19,18 +19,17 @@ export class UpdateManifestError extends Error {
 }
 
 /**
- * macOS 可自动安装的资产键：按 `process.arch` 选（ADR-0046）。
- * 清单里另有 `<key>-dmg`（同一版本的手动安装包，给没装更新器与新装用户），
- * 客户端不读它，所以这里不强制要求。
+ * 可自动安装的资产键：macOS 按架构选（ADR-0046），Windows 目前只有 x64。
+ * 清单里另有 `<key>-dmg`（手动安装包），客户端不读它，所以不强制要求。
  */
-export const MAC_ASSET_KEYS = ["mac-arm64", "mac-x64"] as const;
+export const ASSET_KEYS = ["mac-arm64", "mac-x64", "win-x64"] as const;
 
-/** 当前架构对应的资产键；未知架构返回 null（调用方退化为“只提示”）。 */
-export function macAssetKey(arch: string): string | null {
-  return arch === "arm64" || arch === "x64" ? `mac-${arch}` : null;
+/** 当前平台与架构对应的资产键；未知返回 null（调用方退化为“只提示”）。 */
+export function assetKeyFor(platform: string, arch: string): string | null {
+  if (arch !== "arm64" && arch !== "x64") return null;
+  if (platform === "win32") return arch === "x64" ? "win-x64" : null;
+  return `mac-${arch}`;
 }
-// Windows 的 `win-x64`（Setup.exe）由 release.mjs 写入；客户端只读 version 做提示，
-// 这个键留给以后接静默安装（ADR-0033）——不要在 requireAsset 里强制要求它。
 
 export interface UpdateAsset {
   url: string;
@@ -83,12 +82,20 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /** 更新清单的地址：客户端与"测试连接"共用同一处，避免两处拼出不同 URL。 */
-export function latestManifestUrl(repo: string): string {
-  return `https://github.com/${repo}/releases/latest/download/latest.json`;
+export function latestApiUrl(apiOrigin: string): string {
+  return `${apiOrigin.replace(/\/+$/, "")}/api/front/meta/latest`;
 }
 
-/** 下载地址白名单：只允许 https + GitHub 自家域名（含资产 CDN）。 */
-export function isTrustedUpdateUrl(raw: string | URL): boolean {
+export interface UpdateUrlOptions {
+  /** 仅开发 / 测试：放行 http://127.0.0.1 与 http://localhost（打包版必须为 false） */
+  allowLocalHttp?: boolean;
+}
+
+/**
+ * 下载地址校验：HTTPS，或显式开启的开发机本机 HTTP。
+ * 不做域名白名单；真正的防线是下载后的 `sha256` 与替换前的签名 / Team 校验。
+ */
+export function isTrustedUpdateUrl(raw: string | URL, options: UpdateUrlOptions = {}): boolean {
   let url: URL;
   if (raw instanceof URL) {
     url = raw;
@@ -99,18 +106,21 @@ export function isTrustedUpdateUrl(raw: string | URL): boolean {
       return false;
     }
   }
-  if (url.protocol !== "https:") return false;
-  const host = url.hostname.toLowerCase();
-  return host === "github.com" || (host.endsWith(".githubusercontent.com") && host.length > ".githubusercontent.com".length);
+  if (url.protocol === "https:") return true;
+  return (
+    options.allowLocalHttp === true &&
+    url.protocol === "http:" &&
+    (url.hostname === "127.0.0.1" || url.hostname === "localhost")
+  );
 }
 
-function asAsset(value: unknown): UpdateAsset | null {
+function asAsset(value: unknown, options: UpdateUrlOptions): UpdateAsset | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
   const url = typeof record.url === "string" ? record.url.trim() : "";
   const sha256 = typeof record.sha256 === "string" ? record.sha256.trim() : "";
   if (!url || !SHA256_PATTERN.test(sha256)) return null;
-  if (!isTrustedUpdateUrl(url)) return null;
+  if (!isTrustedUpdateUrl(url, options)) return null;
   const size = typeof record.size === "number" && record.size > 0 ? record.size : undefined;
   return size === undefined ? { url, sha256 } : { url, size, sha256 };
 }
@@ -119,7 +129,7 @@ function asAsset(value: unknown): UpdateAsset | null {
  * 校验 `latest.json`。任何一项不合格都直接抛错而不是猜——
  * 更新链路出错的代价比"这次不更新"大得多。
  */
-export function parseLatest(raw: unknown): LatestManifest {
+export function parseLatest(raw: unknown, options: UpdateUrlOptions = {}): LatestManifest {
   if (!raw || typeof raw !== "object") throw new UpdateManifestError("update.manifestNotObject");
   const record = raw as Record<string, unknown>;
   const version = typeof record.version === "string" ? record.version.trim() : "";
@@ -131,10 +141,10 @@ export function parseLatest(raw: unknown): LatestManifest {
   if (!assetsRecord || typeof assetsRecord !== "object") throw new UpdateManifestError("update.manifestAssets");
   const assets: Record<string, UpdateAsset> = {};
   for (const [key, value] of Object.entries(assetsRecord as Record<string, unknown>)) {
-    const asset = asAsset(value);
+    const asset = asAsset(value, options);
     if (asset) assets[key] = asset;
   }
-  if (!MAC_ASSET_KEYS.some((key) => assets[key])) throw new UpdateManifestError("update.manifestAsset");
+  if (!ASSET_KEYS.some((key) => assets[key])) throw new UpdateManifestError("update.manifestAsset");
 
   const publishedAt = typeof record.publishedAt === "string" ? record.publishedAt : null;
   const notes = typeof record.notes === "string" && record.notes.trim() ? record.notes : null;
@@ -150,4 +160,29 @@ export function parseLatest(raw: unknown): LatestManifest {
   }
 
   return { version, publishedAt, notes, assets, minOS };
+}
+
+/**
+ * 把 `/api/front/meta/latest` 的 `data` 适配成 `LatestManifest`：
+ * 时间是 Unix 秒，`notes` / `min_os` 允许 null；`data = null` 表示没有清单。
+ */
+export function parseApiLatest(data: unknown, options: UpdateUrlOptions = {}): LatestManifest | null {
+  if (data === null) return null;
+  if (!data || typeof data !== "object") throw new UpdateManifestError("update.manifestNotObject");
+  const record = data as Record<string, unknown>;
+  let published: string | null = null;
+  if (typeof record.published_at === "number" && Number.isFinite(record.published_at)) {
+    const date = new Date(record.published_at * 1000);
+    if (!Number.isNaN(date.getTime())) published = date.toISOString();
+  }
+  return parseLatest(
+    {
+      version: record.version,
+      publishedAt: published,
+      notes: record.notes,
+      minOS: record.min_os,
+      assets: record.assets,
+    },
+    options,
+  );
 }

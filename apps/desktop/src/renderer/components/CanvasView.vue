@@ -52,6 +52,8 @@ import {
   removeDraftAnchor,
 } from "../canvas/pen";
 import { dispatch, docStore, hooks, select, switchMode, ui } from "../store";
+import { accountCanEdit } from "../account";
+import { notifyEditBlocked } from "../edit-guard";
 import { closeContextMenu } from "../context-menu";
 import { openNodeMenu, openPageMenu, openPagesMenu } from "../object-menu";
 import { hitTest, isLocked, pageAt, slotUnder } from "../canvas/hit";
@@ -953,6 +955,17 @@ function onContextMenu(e: MouseEvent): void {
 
 function onDoubleClick(e: MouseEvent) {
   if (performance.now() < suppressCanvasDblClickUntil) return;
+  // 拖动模式只浏览：单击/双击都不改选区、不进编辑
+  if (ui.mode === "pan") return;
+  if (!accountCanEdit.value) {
+    // 只读：双击只允许跨页查看（切到被点中的另一页），不进文本 / 裁切 / 路径编辑
+    const rect = canvasRef.value?.getBoundingClientRect();
+    if (!rect) return;
+    const w = screenToWorld(vp, e.clientX - rect.left, e.clientY - rect.top);
+    const hit = hitTest(vp, w.x, w.y);
+    if (hit?.inactive) activatePage(hit.pageId);
+    return;
+  }
   const guideRect = canvasRef.value?.getBoundingClientRect();
   if (guideRect && guidesVisible.value) {
     const pageNode = ui.activePageId ? docStore.doc.nodes[ui.activePageId] ?? null : null;
@@ -962,8 +975,6 @@ function onDoubleClick(e: MouseEvent) {
       return;
     }
   }
-  // 拖动模式只浏览：单击/双击都不改选区、不进编辑
-  if (ui.mode === "pan") return;
   const rect = canvasRef.value!.getBoundingClientRect();
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
@@ -1286,6 +1297,12 @@ const pasteDeps: PasteDeps = {
 };
 
 const onCanvasDrop = (e: DragEvent) => {
+  // 只读 / 锁定时不接受拖入图标或图片
+  if (!accountCanEdit.value) {
+    e.preventDefault();
+    notifyEditBlocked();
+    return;
+  }
   // 分流必须同步：drop 的默认行为（打开文件）等不到 await 之后
   if (e.dataTransfer && Array.from(e.dataTransfer.types).includes("application/x-sqraft-icon")) {
     void dropIcon(e, imageDeps, canvasRef.value, iconPanelUi.size);
@@ -1299,6 +1316,10 @@ const onImagePicked = (e: Event) => readPickedFiles(e, imageDeps);
 
 /** 进入/退出裁切模式：只改 UI 状态，文档在拖动时才变。 */
 function toggleCrop(nodeId: NodeId | null): void {
+  if (nodeId !== null && !accountCanEdit.value) {
+    notifyEditBlocked();
+    return;
+  }
   ui.cropNodeId = ui.cropNodeId === nodeId ? null : nodeId;
   ui.selection = nodeId ? [nodeId] : ui.selection;
   markDirty();
@@ -1347,9 +1368,14 @@ function onPointerDown(e: PointerEvent) {
 
   // 编辑模式只响应左键（中键/侧键等非主按键不触发选择、框选或拖拽）
   if (e.button !== 0) return;
+  const editable = accountCanEdit.value;
+  if (!editable && ui.cropNodeId) {
+    ui.cropNodeId = null;
+    markDirty();
+  }
 
   // 裁切模式：图内拖动 = 移动裁切窗口，抓手柄 = 缩放裁切范围，点图外 = 退出
-  if (ui.cropNodeId) {
+  if (editable && ui.cropNodeId) {
     const cropId = ui.cropNodeId;
     const node = docStore.doc.nodes[cropId];
     if (!node?.image) {
@@ -1367,7 +1393,7 @@ function onPointerDown(e: PointerEvent) {
   }
 
   // 0) 锚点编辑态：命中手柄/锚点则开始改形；点到别处则退出编辑
-  if (pen.pathEdit) {
+  if (editable && pen.pathEdit) {
     const anchorHit = pathAnchorAt(pen, penDeps, vp, sx, sy);
     if (anchorHit) {
       const node = docStore.doc.nodes[pen.pathEdit.id];
@@ -1409,6 +1435,18 @@ function onPointerDown(e: PointerEvent) {
   //      放在旋转热区与缩放手柄之前：标签是刻意的目标，左上角不该被热区抢走。
   const label = rootLabelAtPointer(vp, ctx, sx, sy, Boolean(pen.draft));
   if (label) {
+    if (!editable) {
+      if (label.type === "page" && e.shiftKey) {
+        const next = new Set(ui.selection.filter((id) => docStore.doc.nodes[id]?.type === "page"));
+        if (next.has(label.id)) next.delete(label.id);
+        else next.add(label.id);
+        select([...next]);
+      } else {
+        select([label.id]);
+      }
+      markDirty();
+      return;
+    }
     if (label.type === "page" && e.shiftKey) {
       const next = new Set(ui.selection.filter((id) => docStore.doc.nodes[id]?.type === "page"));
       if (next.has(label.id)) next.delete(label.id);
@@ -1441,7 +1479,7 @@ function onPointerDown(e: PointerEvent) {
 
   // 0.9) 渐变手柄：画布上直接调渐变。放在缩放手柄之前——两者重叠时让渐变优先。
   //      文本节点不接"点线插入"：单击文本的优先级低于进编辑，那会挡住双击进编辑的第一步。
-  if (ui.tool === "select" && ui.selection.length === 1 && !isLocked(ui.selection[0]!)) {
+  if (editable && ui.tool === "select" && ui.selection.length === 1 && !isLocked(ui.selection[0]!)) {
     const id = ui.selection[0]!;
     const frame = gradientFrameFor(id);
     if (frame) {
@@ -1457,7 +1495,7 @@ function onPointerDown(e: PointerEvent) {
   }
 
   // 1) 四角外侧的旋转热区（手柄本体不落在这里，优先给缩放）
-  if (hitRotateZone(sx, sy)) {
+  if (editable && hitRotateZone(sx, sy)) {
     const bounds = selectionWorldBounds();
     if (bounds) {
       rotateState = beginRotate({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, w);
@@ -1468,7 +1506,7 @@ function onPointerDown(e: PointerEvent) {
   }
 
   // 2) 缩放手柄（仅单选、非文本；多选是整组等比缩放）
-  const handleHit = hitHandle(sx, sy);
+  const handleHit = editable ? hitHandle(sx, sy) : null;
   if (handleHit && !handleHit.id) {
     const bounds = selectionWorldBounds();
     if (bounds) {
@@ -1506,7 +1544,7 @@ function onPointerDown(e: PointerEvent) {
   }
 
   // 4) 绘图工具：只允许在页面内起笔；落在非活动页先切换活动页
-  if (ui.tool === "path") {
+  if (editable && ui.tool === "path") {
     if (e.button !== 0) return;
     const pageId = pageAt(w.x, w.y);
     // 跨到另一页点击：先收尾当前草稿，再用这次点击在新页起笔
@@ -1548,7 +1586,7 @@ function onPointerDown(e: PointerEvent) {
     return;
   }
 
-  const drawTool = drawToolOf(ui.tool);
+  const drawTool = editable ? drawToolOf(ui.tool) : null;
   if (drawTool) {
     const pageId = pageAt(w.x, w.y);
     if (!pageId) return;
@@ -1616,9 +1654,11 @@ function onPointerDown(e: PointerEvent) {
   // 自动布局容器里的普通子项：⌘ 按下时先转绝对定位，再当作普通拖动（换父级统一走 move）
   const hitNode = docStore.doc.nodes[hit.id];
   const layoutParent = hitNode ? layoutParentOf(hitNode.id) : null;
-  if (hitNode && layoutParent && !hitNode.layoutAbsolute && ui.selection.length === 1 && e.metaKey) {
+  if (editable && hitNode && layoutParent && !hitNode.layoutAbsolute && ui.selection.length === 1 && e.metaKey) {
     dispatch({ type: "node.update", params: { nodeId: hitNode.id, patch: { layoutAbsolute: true } } }, "layout");
   }
+  // 只读 / 锁定：选中即可，不进入移动拖拽
+  if (!editable) return;
 
   // 容器内参考线：同父兄弟 + 父内容区 + 父边界（页面拖动时父容器为空，候选是其它页面）
   const guide = guideContextFor(ui.selection);
@@ -2373,6 +2413,7 @@ function onKey(e: KeyboardEvent) {
     !e.metaKey &&
     !e.ctrlKey &&
     !e.altKey &&
+    accountCanEdit.value &&
     ui.mode === "edit" &&
     !ui.cropNodeId &&
     !textEdit.value &&

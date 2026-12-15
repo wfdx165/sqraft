@@ -48,6 +48,7 @@ import {
 import { textSizeOf } from "../text-metrics";
 import { dispatch, docStore, hooks, ui } from "../store";
 import { putAsset } from "../assets";
+import { ensureEditable } from "../edit-guard";
 import { firstFamilyOf, fontFamilies, fontWeightsOf, putFont } from "../fonts";
 import { selectionBounds as boundsOf } from "../canvas/selection-bounds";
 import { createTokenBindings } from "./token-bindings";
@@ -188,6 +189,7 @@ async function importFont(event: Event): Promise<void> {
   const file = input.files?.[0];
   input.value = "";
   if (!file) return;
+  if (!ensureEditable()) return;
   const result = await putFont(new Uint8Array(await file.arrayBuffer()), file.name);
   if (!result.ok) {
     await window.sqraft.dialog.error(result.reason);
@@ -209,6 +211,7 @@ async function setBackgroundImage(event: Event): Promise<void> {
   input.value = "";
   const page = nodes.value.find((n) => n.type === "page");
   if (!file || !page) return;
+  if (!ensureEditable()) return;
   const asset = await putAsset(new Uint8Array(await file.arrayBuffer()));
   if (!asset.ok) {
     await window.sqraft.dialog.error(asset.reason);
@@ -463,6 +466,7 @@ function setNum(key: "x" | "y" | "width" | "height", e: Event): void {
  */
 function beginScrub(event: PointerEvent, read: () => number | null, apply: (value: number) => void): void {
   if (event.button !== 0) return;
+  if (!ensureEditable()) return;
   const start = read();
   if (start === null) return;
   event.preventDefault();
@@ -628,6 +632,7 @@ function cancelGradientTokenForm(): void {
  */
 async function submitGradientToken(kind: "fill" | "stroke"): Promise<void> {
   if (gradientTokenBusy.value) return;
+  if (!ensureEditable()) return;
   const n = node.value;
   const gradient = gradientOf(kind);
   if (!n || !gradient) return;

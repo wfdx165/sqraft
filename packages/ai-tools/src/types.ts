@@ -24,6 +24,18 @@ export interface AppStateTab {
   active?: boolean;
 }
 
+/** 账号摘要：只给 agent 看状态，不含令牌、deviceId 与设备标识。 */
+export interface AppStateAccount {
+  signedIn: boolean;
+  emailMasked: string | null;
+  state: "active" | "disabled";
+  phase: "ok" | "grace" | "readOnly" | "locked";
+  readOnly: boolean;
+  seat: { used: number; limit: number } | null;
+  offlineValidUntil: number | null;
+  graceUntil: number | null;
+}
+
 export interface AppState {
   active: {
     tabId: string;
@@ -38,6 +50,8 @@ export interface AppState {
   };
   tabs: AppStateTab[];
   limit: number;
+  /** 账号摘要；宿主不提供时省略（测试 / 独立运行） */
+  account?: AppStateAccount;
 }
 
 /** 文档级操作由宿主提供：工具层不直接碰文件系统与窗口。 */

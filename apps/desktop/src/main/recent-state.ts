@@ -26,6 +26,13 @@ import { setRecentFiles } from "./menu";
 let recent: string[] = [];
 let preferences: Preferences = { recentFiles: [] };
 let pendingPath: string | null = null;
+/** 账号门：未登录 / 锁定时由账号控制器接管（排队或拒绝）。 */
+export type OpenGate = (path: string) => boolean;
+let openGate: OpenGate | null = null;
+
+export function setOpenGate(gate: OpenGate | null): void {
+  openGate = gate;
+}
 
 function preferencesFile(): string {
   return join(app.getPath("userData"), "preferences.json");
@@ -150,13 +157,15 @@ export async function forgetRecentFile(path: string): Promise<void> {
 }
 
 /** 让当前窗口打开某个文件；窗口还没建好时先缓存，加载完成后再发。 */
-export function requestOpen(path: string): void {
+export function requestOpen(path: string): boolean {
+  if (openGate && !openGate(path)) return false;
   const window = BrowserWindow.getAllWindows()[0];
   if (!window || window.webContents.isLoading()) {
     pendingPath = path;
-    return;
+    return true;
   }
   window.webContents.send(CHANNELS.fileOpenRequest, path);
+  return true;
 }
 
 /** 窗口加载完成后补发第一个请求（双击文件启动时常见）。 */

@@ -28,6 +28,8 @@ import {
 } from "../update";
 import { vTip } from "../tooltip";
 import Icon from "./Icon.vue";
+import AccountChip from "./AccountChip.vue";
+import { accountReadOnly } from "../account";
 
 const emit = defineEmits<{ about: [] }>();
 
@@ -132,18 +134,20 @@ function openPlusMenu(e: MouseEvent): void {
 
 function openMoreMenu(e: MouseEvent): void {
   const doc = ui.docOpen;
+  const editable = !accountReadOnly.value;
+  const docEditable = doc && editable;
   const items: ContextMenuItem[] = [
-    { label: t("tab.new"), hint: keyLabel("file.new"), run: () => void newDocument() },
+    { label: t("tab.new"), hint: keyLabel("file.new"), disabled: !editable, run: () => void newDocument() },
     { label: t("menu.open"), hint: keyLabel("file.open"), run: () => void openDocument() },
-    { label: t("menu.saveAs"), hint: keyLabel("file.saveAs"), disabled: !doc, separator: true, run: () => void saveDocumentAs("action") },
-    { label: t("menu.insertImage"), hint: keyLabel("file.insertImage"), disabled: !doc, run: () => runAction("file.insertImage") },
-    { label: t("menu.exportMatrix"), hint: keyLabel("file.exportMatrix"), disabled: !doc, run: () => runAction("file.exportMatrix") },
+    { label: t("menu.saveAs"), hint: keyLabel("file.saveAs"), disabled: !docEditable, separator: true, run: () => void saveDocumentAs("action") },
+    { label: t("menu.insertImage"), hint: keyLabel("file.insertImage"), disabled: !docEditable, run: () => runAction("file.insertImage") },
+    { label: t("menu.exportMatrix"), hint: keyLabel("file.exportMatrix"), disabled: !docEditable, run: () => runAction("file.exportMatrix") },
   ];
   items.push(
-    { label: t("menu.exportPng1"), disabled: !doc, separator: true, run: () => runAction("file.exportPng1") },
-    { label: t("menu.exportPng2"), hint: keyLabel("file.exportPng2"), disabled: !doc, run: () => runAction("file.exportPng2") },
-    { label: t("menu.exportPng4"), disabled: !doc, run: () => runAction("file.exportPng4") },
-    { label: t("menu.exportSvg"), disabled: !doc, run: () => runAction("file.exportSvg") },
+    { label: t("menu.exportPng1"), disabled: !docEditable, separator: true, run: () => runAction("file.exportPng1") },
+    { label: t("menu.exportPng2"), hint: keyLabel("file.exportPng2"), disabled: !docEditable, run: () => runAction("file.exportPng2") },
+    { label: t("menu.exportPng4"), disabled: !docEditable, run: () => runAction("file.exportPng4") },
+    { label: t("menu.exportSvg"), disabled: !docEditable, run: () => runAction("file.exportSvg") },
   );
   items.push(
     { label: t("shortcuts.title"), hint: keyLabel("palette.open"), separator: true, run: () => openSettings("shortcuts") },
@@ -248,6 +252,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="actions">
+      <AccountChip />
       <button
         v-if="updateReady"
         class="chip update"
@@ -273,7 +278,7 @@ onBeforeUnmount(() => {
         <Icon name="update" :size="11" /><span>{{ t("update.incompatibleChip", { os: updateUi.minOS ?? "" }) }}</span>
       </button>
 
-      <button v-if="ui.docOpen" class="chip save" :class="{ dirty: fileState.dirty }" v-tip="{ label: savedTip }" @click="save">
+      <button v-if="ui.docOpen" class="chip save" :class="{ dirty: fileState.dirty }" :disabled="accountReadOnly" v-tip="{ label: savedTip }" @click="save">
         <span class="save-dot" />
         <span class="save-text">{{ savedState }}</span>
       </button>

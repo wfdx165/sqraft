@@ -39,6 +39,7 @@ describe("启动状态恢复", () => {
       params: { failed: "0.2.0", current: "0.1.0" },
     });
     expect(result.removeZip).toBe(true);
+    expect(result.removeArtifactVersion).toBe("0.2.0");
     expect(result.clearFailure).toBe(true);
     expect(result.prompt).toEqual({ key: "update.rollbackPrompt", params: { failed: "0.2.0" } });
     // 清掉 ready 相关字段，并记住失败版本，避免自动检查反复重下
@@ -56,6 +57,7 @@ describe("启动状态恢复", () => {
     );
     expect(result.state.phase).toBe("idle");
     expect(result.removeZip).toBe(true);
+    expect(result.removeArtifactVersion).toBe("0.1.0");
     expect(result.patch.readyVersion).toBeUndefined();
   });
 

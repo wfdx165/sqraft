@@ -35,6 +35,8 @@ import {
   type ToolKind,
 } from "./sessions";
 import { textSizeOf } from "./text-metrics";
+import { accountCanEdit } from "./account";
+import { notifyEditBlocked } from "./edit-guard";
 
 export type { EditorMode, InspectorTab, PanelTab, ToolKind } from "./sessions";
 export type { TabSession } from "./sessions";
@@ -87,16 +89,19 @@ class DocStoreFacade {
 
   apply(cmds: Command | Command[], label = "edit"): void {
     this.mutable("apply");
+    if (!this.editable()) return;
     activeStore().apply(cmds, label);
   }
 
   applyDerived(cmds: Command | Command[]): void {
     this.mutable("applyDerived");
+    // 派生更新（文本自动尺寸等）不是用户编辑，只读时仍允许重排
     activeStore().applyDerived(cmds);
   }
 
   transact<T>(label: string, fn: () => T | Promise<T>): Promise<T> {
     this.mutable("transact");
+    if (!this.editable()) return Promise.resolve(undefined as T);
     return activeStore().transact(label, fn);
   }
 
@@ -155,6 +160,13 @@ class DocStoreFacade {
 
   private mutable(op: string): void {
     if (!isDocActive()) throw new Error(`Home 标签没有文档，不能执行 ${op}`);
+  }
+
+  /** 只读 / 锁定时拒绝一切文档写入（新入口漏接时的最后一道闸门）。 */
+  private editable(): boolean {
+    if (accountCanEdit.value) return true;
+    notifyEditBlocked();
+    return false;
   }
 }
 
@@ -329,6 +341,10 @@ export function switchMode(mode: EditorMode): void {
 }
 
 export function dispatch(cmd: Command | Command[], label?: string): void {
+  if (!accountCanEdit.value) {
+    notifyEditBlocked();
+    return;
+  }
   docStore.apply(cmd, label);
 }
 
@@ -399,12 +415,20 @@ export function activateTab(id: string): void {
 }
 
 export function undo(): void {
+  if (!accountCanEdit.value) {
+    notifyEditBlocked();
+    return;
+  }
   // 撤销是全局的：清单留着就会指向已经回退掉的节点，"点击定位"会跳到不存在的东西上。
   // 空栈时什么都没撤销，清单不动（不然按一下 ⌘Z 就把有效清单清掉了）。
   if (docStore.undo()) clearAgentReport();
 }
 
 export function redo(): void {
+  if (!accountCanEdit.value) {
+    notifyEditBlocked();
+    return;
+  }
   if (docStore.redo()) clearAgentReport();
 }
 

@@ -22,6 +22,7 @@ import {
 } from "@sqraft/core";
 import { MAX_ASSET_BYTES, allAssets, hasAsset, putAsset } from "../assets";
 import { docStore, select, ui } from "../store";
+import { ensureEditable } from "../edit-guard";
 import { isLocked } from "./hit";
 import { t } from "../i18n";
 
@@ -94,6 +95,7 @@ export async function cutSelectionAction(): Promise<void> {
     document.execCommand("cut");
     return;
   }
+  if (!ensureEditable()) return;
   if (!(await copySelectionToClipboard())) return;
   const ids = topLevelIds(docStore.doc, copyableIds());
   if (ids.length === 0) return;
@@ -118,6 +120,7 @@ export interface PasteDeps {
  * 落点：指针在画布上 → 粘到指针处（父级=指针下的容器）；否则原位 +10px。
  */
 export async function pasteNodesFromClipboard(deps: PasteDeps): Promise<boolean> {
+  if (!ensureEditable()) return false;
   const raw = await window.sqraft.app.readClipboardNodes();
   if (!raw) return false;
   let payload: ClipboardPayload;

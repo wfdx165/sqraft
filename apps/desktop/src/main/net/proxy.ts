@@ -23,7 +23,8 @@ import {
 import { t } from "../i18n";
 import { logApp } from "../mcp/log";
 import { networkPreferences, patchNetworkPreferences } from "../recent-state";
-import { isTrustedUpdateUrl, latestManifestUrl } from "../updater/protocol";
+import { isTrustedUpdateUrl, latestApiUrl } from "../updater/protocol";
+import { apiOrigin } from "../origins";
 import {
   checkProxyUrl,
   classifyNetworkError,
@@ -39,9 +40,6 @@ import {
 import { requestStatus } from "./client";
 import { proxyCredentialsFor, setActiveProxyCredentials } from "./credentials";
 import { probeSystemProxy } from "./system-proxy";
-import updateConfig from "../../../update.config.json";
-
-const UPDATE_REPO = updateConfig.repo;
 
 let prefs: StoredNetworkPreferences = { mode: "system" };
 let resolved: ResolvedProxy = resolveProxy({ prefs, env: {} });
@@ -215,8 +213,8 @@ export async function saveNetwork(raw: unknown): Promise<NetworkSaveResult> {
 export async function testNetwork(): Promise<NetworkTestResult> {
   const started = Date.now();
   try {
-    const status = await requestStatus(latestManifestUrl(UPDATE_REPO), {
-      policy: isTrustedUpdateUrl,
+    const status = await requestStatus(latestApiUrl(apiOrigin()), {
+      policy: (url) => isTrustedUpdateUrl(url, { allowLocalHttp: !app.isPackaged }),
       timeoutMs: 15_000,
       headers: { accept: "application/json" },
     });

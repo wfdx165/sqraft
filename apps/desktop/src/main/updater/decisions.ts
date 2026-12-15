@@ -7,7 +7,7 @@
  */
 import type { UpdateState } from "../../shared/ipc";
 import type { UpdatePreferences } from "../preferences";
-import { compareVersions, macAssetKey, type LatestManifest, type UpdateAsset } from "./protocol";
+import { assetKeyFor, compareVersions, type LatestManifest, type UpdateAsset } from "./protocol";
 
 /**
  * 两次自动检查之间的最小间隔：4 小时。
@@ -98,10 +98,12 @@ export interface LatestPlanInput {
   /** 上次安装失败的版本：自动检查不要反复重下同一个坏包 */
   failedVersion: string | null;
   manual: boolean;
-  /** 平台能否就地安装（Windows 只能提示，拿不到资产也不需要） */
+  /** 平台能否就地安装（Windows 在可写目录也能；不可写时只提示） */
   installable: boolean;
   /** 自动下载开关：关闭后即使能就地安装也只提示 */
   autoDownload: boolean;
+  /** 当前平台（darwin / win32）：决定读 mac-* 还是 win-* 资产；缺省按 darwin（测试） */
+  platform?: string;
   /** 当前进程架构（arm64 / x64）：决定读 `mac-arm64` 还是 `mac-x64` 资产 */
   arch: string;
   /** 当前 macOS 版本（`process.getSystemVersion()`）；null/空 = 读不到，按不兼容处理（不自动下载） */
@@ -141,7 +143,7 @@ export type LatestPlan =
     };
 
 export function planForLatest(input: LatestPlanInput): LatestPlan {
-  const { currentVersion, manifest, failedVersion, manual, installable, autoDownload, arch, systemVersion } = input;
+  const { currentVersion, manifest, failedVersion, manual, installable, autoDownload, platform = "darwin", arch, systemVersion } = input;
   const meta = {
     version: manifest.version,
     notes: manifest.notes,
@@ -154,13 +156,13 @@ export function planForLatest(input: LatestPlanInput): LatestPlan {
     return { kind: "skipped-failed", version: manifest.version };
   }
   // 当前系统低于清单要求，或读不到系统版本：不下载，提示用户停在可用版本（ADR-0049）。
-  // 只在能就地安装的平台检查；Windows 读同一份清单，但 minOS 是 macOS 的约束。
+  // minOS 是 macOS 的约束；Windows 不参与。
   const minOS = manifest.minOS;
-  if (installable && minOS && (!systemVersion || compareVersions(systemVersion, minOS) < 0)) {
+  if (platform !== "win32" && installable && minOS && (!systemVersion || compareVersions(systemVersion, minOS) < 0)) {
     return { kind: "incompatible", ...meta, minOS };
   }
-  // 清单里没有当前架构的包（例如刚切双架构、旧清单只有 arm64）→ 只提示，绝不装错架构
-  const assetKey = macAssetKey(arch);
+  // 清单里没有当前平台的包（例如旧清单只有 mac）→ 只提示，绝不装错平台 / 架构
+  const assetKey = assetKeyFor(platform, arch);
   const asset = assetKey ? manifest.assets[assetKey] : undefined;
   if (!installable || !autoDownload || !asset) return { kind: "available", ...meta };
   return { kind: "update", ...meta, asset };

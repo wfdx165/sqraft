@@ -112,6 +112,89 @@ export type OverwriteChoice = "overwrite" | "save-as" | "cancel";
 export interface MenuState {
   docOpen: boolean;
   presenting: boolean;
+  /** 已登录；未登录时文件与编辑动作全部置灰 */
+  signedIn: boolean;
+  /** 只读：保存、导出、新建、撤销等编辑动作置灰 */
+  readOnly: boolean;
+  /** 已停用锁定：登录态仍在但界面是锁定页，所有操作项置灰 */
+  locked: boolean;
+}
+
+/** 账号相位：正常 / 宽限 / 只读 / 锁定。 */
+export type AccountPhase = "ok" | "grace" | "readOnly" | "locked";
+/** 账号本身的状态（服务端 `account.state`）。 */
+export type AccountState = "active" | "disabled";
+
+export interface AccountSeat {
+  used: number;
+  limit: number;
+}
+
+/** 渲染层可见的账号摘要：不含令牌、deviceId、machineKey、requestId。 */
+export interface AccountView {
+  signedIn: boolean;
+  emailMasked: string | null;
+  state: AccountState;
+  phase: AccountPhase;
+  readOnly: boolean;
+  seat: AccountSeat | null;
+  /** Unix 秒 */
+  expiresAt: number | null;
+  offlineValidUntil: number | null;
+  graceUntil: number | null;
+  /** 距只读的天数（向上取整）；只读后为 0 */
+  daysLeft: number | null;
+  deviceName: string | null;
+}
+
+export type LoginPhase = "idle" | "waiting" | "expired" | "offline" | "error" | "deviceFull";
+
+/** 登录门的流程状态；6 位码与 requestId 的值不在这里。 */
+export interface LoginView {
+  phase: LoginPhase;
+  /** 本次 pending 的开始时间（毫秒）；没有 pending 时为 null */
+  startedAt: number | null;
+  deviceFull: AccountSeat | null;
+  /** 最近一次失败的 API code；没有时为 null */
+  errorCode: number | null;
+  /** 界面用的失败语义；没有失败时为 null */
+  errorKind: AccountErrorKind | null;
+  /** 2013 时剩余可试次数 */
+  attemptsLeft: number | null;
+}
+
+export interface AccountSnapshot {
+  view: AccountView;
+  login: LoginView;
+}
+
+export type AccountErrorKind =
+  | "generic"
+  | "rateLimited"
+  | "disabled"
+  | "expired"
+  | "deviceFull"
+  | "unbound"
+  | "codeExpired"
+  | "codeWrong"
+  | "server"
+  | "offline"
+  | "keychain";
+
+/** 主进程要求渲染层先保存 / 关闭文档，再切换账号状态。 */
+export type AccountEndReason = "logout" | "expired" | "unbound" | "disabled";
+
+export interface AccountTransitionRequest {
+  id: number;
+  reason: AccountEndReason;
+}
+
+/** 登录 / 校验 / 登出类操作的结果：失败也带回最新快照，界面不用再取一次。 */
+export interface AccountActionResult {
+  ok: boolean;
+  code: number | null;
+  error: AccountErrorKind | null;
+  snapshot: AccountSnapshot;
 }
 
 export interface AppInfo {
@@ -458,6 +541,34 @@ export interface SqraftApi {
     /** 用当前配置请求一次更新清单，验证代理是否真的通 */
     test(): Promise<NetworkTestResult>;
   };
+  account: {
+    /** 当前账号与登录门快照（渲染层挂载时取一次） */
+    state(): Promise<AccountSnapshot>;
+    /** 账号或登录状态变化时由主进程推送 */
+    onChanged(handler: (snapshot: AccountSnapshot) => void): () => void;
+    /** 生成 requestId 并打开官网登录页 */
+    beginLogin(): Promise<AccountActionResult>;
+    /** 用同一个 requestId 重新打开浏览器 */
+    reopenBrowser(): Promise<AccountActionResult>;
+    /** 提交网页上的 6 位返回码 */
+    submitCode(code: string): Promise<AccountActionResult>;
+    /** 取消本次登录，清 pending */
+    cancelLogin(): Promise<AccountSnapshot>;
+    /** 设备已满 / 只读 / 锁定时的「重新检查」 */
+    retry(): Promise<AccountActionResult>;
+    /** 退出登录（会先走未保存检查） */
+    logout(): Promise<AccountActionResult>;
+    /** 打开官网账号中心 */
+    openCenter(): Promise<void>;
+    /** 打开官网设备管理 */
+    openDevices(): Promise<void>;
+    /** 打开隐私政策（开发环境是本机官网，打包版是 sqraft.design） */
+    openPrivacy(): Promise<void>;
+    /** 主进程要求先保存 / 关闭文档（退出、过期、解绑、停用） */
+    onTransition(handler: (request: AccountTransitionRequest) => void): () => void;
+    /** 渲染层处理完转场后回执；`ok = false` 表示用户取消 */
+    finishTransition(id: number, ok: boolean): void;
+  };
   menu: {
     /** 菜单点击 → 与快捷键相同的动作 id */
     onCommand(handler: (action: string) => void): () => void;
@@ -580,6 +691,19 @@ export const CHANNELS = {
   networkState: "network:state",
   networkSet: "network:set",
   networkTest: "network:test",
+  accountState: "account:state",
+  accountChanged: "account:changed",
+  accountLoginBegin: "account:login-begin",
+  accountLoginReopen: "account:login-reopen",
+  accountLoginCode: "account:login-code",
+  accountLoginCancel: "account:login-cancel",
+  accountRetry: "account:retry",
+  accountLogout: "account:logout",
+  accountOpenCenter: "account:open-center",
+  accountOpenDevices: "account:open-devices",
+  accountOpenPrivacy: "account:open-privacy",
+  accountTransition: "account:transition",
+  accountTransitionResult: "account:transition-result",
   menuCommand: "menu:command",
   menuSetBindings: "menu:set-bindings",
   menuSetState: "menu:set-state",
