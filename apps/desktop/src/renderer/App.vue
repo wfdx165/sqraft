@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch, watchEffect, computed } from "vue";
 import TopBar from "./components/TopBar.vue";
+import AccountGate from "./components/AccountGate.vue";
+import AccountBanner from "./components/AccountBanner.vue";
 import ToolRail from "./components/ToolRail.vue";
 import PagesPanel from "./components/PagesPanel.vue";
 import IconPanel from "./components/IconPanel.vue";
@@ -21,9 +23,23 @@ import Toast from "./components/Toast.vue";
 import TokenPicker from "./components/TokenPicker.vue";
 import ShortcutsOverlay from "./components/ShortcutsOverlay.vue";
 import { docStore, exportMatrixUi, hooks, ui } from "./store";
+import { accountGate, accountLocked, accountReadOnly, accountSignedIn, accountUi, installAccount, installAccountTransitions } from "./account";
+import type { AccountEndReason } from "../shared/ipc";
+import { showToast } from "./toast";
 import { bindingRev, installShortcuts, keyOf, registerShortcuts, runAction, type ActionId } from "./shortcuts";
+import { docTabs } from "./sessions";
 import { openSettings, settingsUi } from "./settings";
-import { closeDocument, installFileSession, newDocument, openDocument, saveDocument, saveDocumentAs, syncTitle } from "./file-session";
+import {
+  closeAllDocuments,
+  closeDocument,
+  installFileSession,
+  newDocument,
+  openDocument,
+  saveAllDocuments,
+  saveDocument,
+  saveDocumentAs,
+  syncTitle,
+} from "./file-session";
 import { installMcpHost } from "./mcp-host";
 import { installMcpClientsSync } from "./mcp-clients";
 import { paletteUi, togglePalette } from "./palette";
@@ -36,6 +52,19 @@ import { locale, t } from "./i18n";
 import { togglePresenter } from "./presenter";
 import { menuStateOf } from "./menu-state";
 import { panelWidths, persistPanelWidths, setPanelWidth, togglePanels, type PanelSide } from "./focus";
+
+/** 导出也受只读约束：PRD 明确只读时不可导出。 */
+function exportSelection(kind: "png" | "svg", scale: number): void {
+  if (!accountSignedIn.value) {
+    showToast(t("account.toast.loginRequired"));
+    return;
+  }
+  if (accountReadOnly.value) {
+    showToast(t("account.toast.readOnly"));
+    return;
+  }
+  hooks.exportSelectionAs(kind, scale);
+}
 
 /** 菜单里出现的动作：键位同步给主进程，点击回送到渲染层同一个执行器。 */
 const MENU_ACTIONS: ActionId[] = [
@@ -112,8 +141,16 @@ function startResize(side: PanelSide, e: PointerEvent): void {
  * 主进程按这份状态置灰，避免"点下去什么都不发生"。
  */
 watch(
-  () => [ui.docOpen, ui.presenter] as const,
-  ([docOpen, presenter]) => window.sqraft.menu.setState(menuStateOf(docOpen, presenter)),
+  () =>
+    [
+      ui.docOpen,
+      ui.presenter,
+      accountUi.view.signedIn,
+      accountUi.view.readOnly,
+      accountLocked.value,
+    ] as const,
+  ([docOpen, presenter, signedIn, readOnly, locked]) =>
+    window.sqraft.menu.setState(menuStateOf(docOpen, presenter, signedIn, readOnly, locked)),
   { immediate: true },
 );
 
@@ -135,11 +172,24 @@ let uninstall = () => {};
 let uninstallMenu = () => {};
 let uninstallDoc = () => {};
 let uninstallClientsSync = () => {};
+let uninstallAccount = () => {};
+let uninstallAccountTransitions = () => {};
+
+/** 主进程要切换账号状态：先保存 / 关闭文档；返回 false 表示用户取消。 */
+async function handleAccountEnd(_reason: AccountEndReason): Promise<boolean> {
+  // 被踢下线 / 停用 / 手动登出都先静默保存已命名文档；
+  // 只有未命名或保存失败才弹窗，取消则中止退出，不丢数据。
+  if (!(await saveAllDocuments())) return false;
+  return closeAllDocuments();
+}
+
 onMounted(() => {
   uninstall = installShortcuts();
   installFileSession();
   installMcpHost();
   uninstallClientsSync = installMcpClientsSync();
+  uninstallAccount = installAccount();
+  uninstallAccountTransitions = installAccountTransitions(handleAccountEnd);
   installUpdates();
   uninstallMenu = window.sqraft.menu.onCommand((action) => {
     if (action === "app.mcpSetup") {
@@ -184,11 +234,19 @@ onMounted(() => {
     // 复制/剪切/全选放在根组件：欢迎页也要能复制文本（画布不在时走原生）
     "edit.copy": () => void copySelectionAction(),
     "edit.cut": () => void cutSelectionAction(),
-    "file.exportPng1": () => hooks.exportSelectionAs("png", 1),
-    "file.exportPng2": () => hooks.exportSelectionAs("png", 2),
-    "file.exportPng4": () => hooks.exportSelectionAs("png", 4),
-    "file.exportSvg": () => hooks.exportSelectionAs("svg", 1),
+    "file.exportPng1": () => exportSelection("png", 1),
+    "file.exportPng2": () => exportSelection("png", 2),
+    "file.exportPng4": () => exportSelection("png", 4),
+    "file.exportSvg": () => exportSelection("svg", 1),
     "file.exportMatrix": () => {
+      if (!accountSignedIn.value) {
+        showToast(t("account.toast.loginRequired"));
+        return;
+      }
+      if (accountReadOnly.value) {
+        showToast(t("account.toast.readOnly"));
+        return;
+      }
       exportMatrixUi.open = true;
     },
     "view.present": () => togglePresenter(),
@@ -220,7 +278,20 @@ onBeforeUnmount(() => {
   uninstallMenu();
   uninstallDoc();
   uninstallClientsSync();
+  uninstallAccount();
+  uninstallAccountTransitions();
 });
+
+/** 进入只读时：脏文档允许一次「保存并关闭」，之后可以只读打开。 */
+watch(
+  () => accountUi.view.readOnly,
+  async (next, previous) => {
+    if (!next || previous) return;
+    if (!docTabs().some((tab) => tab.store.isDirty)) return;
+    if (!(await saveAllDocuments())) return;
+    await closeAllDocuments();
+  },
+);
 
 watchEffect(() => {
   // 读取 version 以跟踪改键；keyOf 本身依赖响应式 overrides
@@ -233,6 +304,8 @@ watchEffect(() => {
 
 <template>
   <div class="app" :data-platform="platform" :style="appStyle">
+    <AccountGate v-if="accountGate" />
+    <template v-else>
     <TopBar @about="aboutOpen = true" />
     <div class="workspace">
       <template v-if="ui.docOpen">
@@ -272,11 +345,13 @@ watchEffect(() => {
       <ConnectionStatus v-if="ui.docOpen" />
       <!-- 顶部提示栈：更新横幅与外部改动横幅上下排开，不互相遮挡 -->
       <div class="notices" :class="{ 'over-canvas': ui.docOpen }">
+        <AccountBanner />
         <UpdateBanner />
         <ExternalChangeBanner v-if="ui.docOpen" />
       </div>
     </div>
     <Presenter v-if="ui.docOpen && ui.presenter" />
+    </template>
 
     <CommandPalette v-if="paletteUi.open" />
     <AboutPanel v-if="aboutOpen" @close="aboutOpen = false" />

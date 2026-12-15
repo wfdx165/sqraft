@@ -18,6 +18,7 @@ import {
   setAgentTargets,
 } from "./canvas/agent-activity";
 import { hooks, ui } from "./store";
+import { accountCanEdit, accountUi } from "./account";
 import { MAX_DOC_TABS, activeSession, docTabs, sessionState, type TabSession } from "./sessions";
 import { tabLabel } from "./tab-label";
 import { noActiveDocument, tabIdRequired, tabNotActive } from "../shared/agent-text";
@@ -322,6 +323,16 @@ export function installMcpHost(): void {
         active: tab.id === sessionState.activeId,
       })),
       limit: MAX_DOC_TABS,
+      account: {
+        signedIn: accountUi.view.signedIn,
+        emailMasked: accountUi.view.emailMasked,
+        state: accountUi.view.state,
+        phase: accountUi.view.phase,
+        readOnly: accountUi.view.readOnly,
+        seat: accountUi.view.seat,
+        offlineValidUntil: accountUi.view.offlineValidUntil,
+        graceUntil: accountUi.view.graceUntil,
+      },
     };
   }
 
@@ -477,7 +488,7 @@ export function installMcpHost(): void {
 
   /** 每次调用按发起时的标签建执行器：store、活动页、选区、导出与导入都钉在那一份文档上。 */
   function executorFor(session: TabSession): ToolExecutor {
-    return makeExecutor(
+    const base = makeExecutor(
       session.store,
       (region, theme) => {
         // 截图依赖当前画布；调用期间切走了就明确失败，不截另一份稿
@@ -495,6 +506,10 @@ export function installMcpHost(): void {
       // 诊断用的逐行字体宽度（core 不碰 canvas，度量一律注入）
       { measureLine: measureText },
     );
+    return async (name, args) => {
+      if (!accountCanEdit.value && MUTATING_TOOLS.has(name)) throw new Error(AGENT_TEXT.accountReadOnly);
+      return base(name, args);
+    };
   }
 
   const offCall = bridge.mcp.onCall(async ({ id, name, args, clientLabel }) => {

@@ -9,6 +9,18 @@ import type { MenuState } from "../shared/ipc";
 import type { PresenterState } from "./store";
 
 /** `presenting` 必须是布尔：null（没在演示）= false，对象（在演示）= true。 */
-export function menuStateOf(docOpen: boolean, presenter: PresenterState | null): MenuState {
-  return { docOpen: docOpen === true, presenting: presenter !== null };
+export function menuStateOf(
+  docOpen: boolean,
+  presenter: PresenterState | null,
+  signedIn: boolean,
+  readOnly: boolean,
+  locked: boolean,
+): MenuState {
+  return {
+    docOpen: docOpen === true,
+    presenting: presenter !== null,
+    signedIn: signedIn === true,
+    readOnly: readOnly === true,
+    locked: locked === true,
+  };
 }

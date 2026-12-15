@@ -2,9 +2,10 @@
  * 更新器：半静默（ADR-0029 / ADR-0033）。
  *
  * - 启动后延迟 5 秒检查一次；运行期每 4 小时轮询一次，系统唤醒后补查；失败静默，只写日志。
- * - macOS arm64：有新版本就后台下载 zip、校验 sha256，进入"已就绪"；
+ * - macOS：有新版本就后台下载 zip、校验 sha256，进入"已就绪"；
  *   退出时由 detached 脚本替换 `Sqraft.app`；就绪满 7 天提醒一次，永不强制重启。
- * - Windows：只检查版本，状态置为 `available`，界面引导去下载页；不下载、不安装。
+ * - Windows：安装目录可写时同样下载校验、退出时静默安装；不可写（Program Files）退化为
+ *   只提示并引导去官网下载页。
  * - 开发态与其他平台：`mode: none`，连检查都不做。
  * - 不做 beta 通道、不做"跳过此版本"、不签名。
  *
@@ -14,26 +15,37 @@
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from "electron";
 import { basename, join } from "node:path";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { CHANNELS, type UpdateState } from "../../shared/ipc";
 import { logApp } from "../mcp/log";
 import { patchUpdatePreferences, updatePreferences } from "../recent-state";
 import { isCheckBlocked, nextPollDelay, planForLatest, POLL_INTERVAL_MS, reminderDelay, shouldCheck } from "./decisions";
 import { downloadVerified } from "./download";
-import { installPathsOf, resolveInstallSupport, signingTeamOf, spawnInstallerSync, type InstallSupport } from "./install";
-import { releasePageUrl } from "./links";
+import {
+  buildWindowsInstallScript,
+  installPathsOf,
+  parseFailedVersion,
+  resolveInstallSupport,
+  signingTeamOf,
+  spawnInstallerSync,
+  spawnWindowsInstallerSync,
+  updateArtifactPath,
+  windowsInstallPathsOf,
+  type InstallSupport,
+} from "./install";
+import { downloadPageUrl } from "./links";
 import { t } from "../i18n";
 import { reconcileOnStart } from "./reconcile";
-import { isTrustedUpdateUrl, latestManifestUrl, parseLatest, UpdateManifestError } from "./protocol";
+import { isTrustedUpdateUrl, latestApiUrl, parseApiLatest, UpdateManifestError } from "./protocol";
 import { requestBytes } from "../net/client";
 import { classifyNetworkError, errorChainText, networkErrorKey, proxyHintOf } from "../net/config";
 import { proxySource } from "../net/proxy";
-// 发布仓库的唯一真源：`scripts/release.mjs` 读同一份配置，避免脚本和客户端指向不同仓库
-import updateConfig from "../../../update.config.json";
+import { apiOrigin } from "../origins";
 import type { UpdateAsset } from "./protocol";
 
-export const UPDATE_REPO = updateConfig.repo;
-
-const LATEST_URL = latestManifestUrl(UPDATE_REPO);
+const LATEST_URL = latestApiUrl(apiOrigin());
+/** 开发 / 测试才允许本机 HTTP 的清单与资产地址；打包版只认 HTTPS */
+const allowLocalHttp = (): boolean => !app.isPackaged;
 /** 启动后延迟检查：不和窗口首帧、MCP 启动抢资源 */
 const CHECK_DELAY_MS = 5_000;
 /** 系统唤醒后补查的延迟：等网络栈与代理恢复，别在刚醒来的瞬间就超时 */
@@ -103,8 +115,7 @@ async function writeLaunchMarker(): Promise<void> {
 /** 上次安装失败的回执（脚本回滚时写下的版本号）。 */
 async function readFailedVersion(): Promise<string | null> {
   try {
-    const text = (await readFile(paths().failedPath, "utf8")).trim();
-    return text || null;
+    return parseFailedVersion(await readFile(paths().failedPath, "utf8"));
   } catch {
     return null;
   }
@@ -112,6 +123,12 @@ async function readFailedVersion(): Promise<string | null> {
 
 async function zipPresent(): Promise<boolean> {
   try {
+    if (process.platform === "win32") {
+      const version = updatePreferences().readyVersion;
+      if (!version) return false;
+      await stat(windowsInstallPathsOf(app.getPath("userData"), version).installerPath);
+      return true;
+    }
     await stat(paths().zipPath);
     return true;
   } catch {
@@ -122,7 +139,7 @@ async function zipPresent(): Promise<boolean> {
 async function fetchLatest(): Promise<unknown> {
   // 必须走 net 栈（main/net/client.ts）：主进程的全局 fetch 不认系统代理与 setProxy
   const response = await requestBytes(LATEST_URL, {
-    policy: isTrustedUpdateUrl,
+    policy: (url) => isTrustedUpdateUrl(url, { allowLocalHttp: allowLocalHttp() }),
     signal: AbortSignal.timeout(20_000),
     headers: { accept: "application/json" },
     maxBytes: 1_000_000,
@@ -130,11 +147,24 @@ async function fetchLatest(): Promise<unknown> {
   if (response.status < 200 || response.status >= 300) {
     throw new Error(t("update.checkHttp", { status: response.status }));
   }
-  return JSON.parse(new TextDecoder().decode(response.bytes));
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder().decode(response.bytes));
+  } catch {
+    throw new UpdateManifestError("update.manifestNotObject");
+  }
+  if (!json || typeof json !== "object") throw new UpdateManifestError("update.manifestNotObject");
+  const record = json as { code?: unknown; data?: unknown };
+  if (typeof record.code !== "number") throw new UpdateManifestError("update.manifestNotObject");
+  if (record.code !== 0) throw new Error(t("update.checkHttp", { status: record.code }));
+  return record.data ?? null;
 }
 
 async function downloadUpdate(version: string, asset: UpdateAsset): Promise<void> {
-  const dest = paths().zipPath;
+  const dest =
+    process.platform === "win32"
+      ? windowsInstallPathsOf(app.getPath("userData"), version).installerPath
+      : paths().zipPath;
   let lastPercent = -1;
   publish({ phase: "downloading", progress: 0 });
   await downloadVerified({
@@ -142,6 +172,7 @@ async function downloadUpdate(version: string, asset: UpdateAsset): Promise<void
     dest,
     sha256: asset.sha256,
     size: asset.size,
+    allowLocalHttp: allowLocalHttp(),
     onProgress: (received, total) => {
       if (!total) return;
       const progress = Math.min(1, received / total);
@@ -190,8 +221,17 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
   lastAttemptAt = started;
   publish({ phase: "checking", message: null, progress: 0, proxyHint: false });
   try {
-    const manifest = parseLatest(await fetchLatest());
+    const manifest = parseApiLatest(await fetchLatest(), { allowLocalHttp: allowLocalHttp() });
     await patchUpdatePreferences({ lastCheckAt: Date.now() }).catch(() => undefined);
+    if (!manifest) {
+      return publish({
+        phase: "up-to-date",
+        latestVersion: app.getVersion(),
+        notes: null,
+        publishedAt: null,
+        minOS: null,
+      });
+    }
     const plan = planForLatest({
       currentVersion: app.getVersion(),
       manifest,
@@ -199,8 +239,9 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
       manual,
       installable: support.mode === "install",
       autoDownload: state.autoDownload,
+      platform: process.platform,
       arch: process.arch,
-      // 只用于 minOS 判定；Windows 也读同一份清单，但 minOS 不参与那边的“只提示”
+      // 只用于 minOS 判定；Windows 不参与
       systemVersion: process.getSystemVersion(),
     });
 
@@ -390,6 +431,27 @@ export function installOnQuit(): void {
   app.on("will-quit", () => {
     if (state.phase !== "ready" || support.mode !== "install" || !state.latestVersion) return;
     try {
+      if (process.platform === "win32") {
+        if (!support.appPath) return;
+        const paths = windowsInstallPathsOf(app.getPath("userData"), state.latestVersion);
+        const script = buildWindowsInstallScript({
+          ...paths,
+          pid: process.pid,
+          version: state.latestVersion,
+          installDir: support.appPath,
+          appExe: process.execPath,
+        });
+        writeFileSync(paths.scriptPath, script, "utf8");
+        spawnWindowsInstallerSync({
+          ...paths,
+          pid: process.pid,
+          version: state.latestVersion,
+          installDir: support.appPath,
+          appExe: process.execPath,
+        });
+        logApp("info", "update: windows installer spawned", { version: state.latestVersion });
+        return;
+      }
       spawnInstallerSync({
         ...paths(),
         pid: process.pid,
@@ -436,7 +498,7 @@ export async function initUpdater(): Promise<void> {
     return;
   }
 
-  // Windows：只有检查与提示，没有下载、替换与回滚，所以不碰启动标记和 reconcile
+  // Windows 不可写目录（如 Program Files）：只检查与提示，不碰启动标记和 reconcile
   if (support.mode === "notify") {
     state = { ...state, currentVersion, supported: true };
     logApp("info", "update: initialized (notify only)", { version: currentVersion });
@@ -465,7 +527,15 @@ export async function initUpdater(): Promise<void> {
       logApp("warn", "update: reconcile persist failed", { error: messageOf(error) });
     });
   }
-  if (reconciled.removeZip) await rm(paths().zipPath, { force: true }).catch(() => undefined);
+  if (reconciled.removeZip) {
+    const target = updateArtifactPath(
+      process.platform,
+      app.getPath("userData"),
+      reconciled.removeArtifactVersion,
+    );
+    await rm(target, { force: true }).catch(() => undefined);
+    await rm(`${target}.part`, { force: true }).catch(() => undefined);
+  }
   if (reconciled.clearFailure) await rm(paths().failedPath, { force: true }).catch(() => undefined);
   if (reconciled.prompt) {
     showRollbackNotice(t(reconciled.prompt.key, reconciled.prompt.params));
@@ -530,7 +600,7 @@ export function scheduleAutoCheck(): void {
  * - `incompatible`：打开 Releases 列表，因为 latest 正是当前系统装不上的版本。
  */
 export async function openDownloadPage(): Promise<boolean> {
-  const url = releasePageUrl(UPDATE_REPO, state.phase);
+  const url = downloadPageUrl();
   logApp("info", "update: open download page", {
     version: state.latestVersion ?? undefined,
     phase: state.phase,

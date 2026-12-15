@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { createDocWithPage, createNode } from "@sqraft/core";
 import {
   actionOfTool,
@@ -11,6 +11,12 @@ import {
   setAgentReport,
 } from "./agent-report";
 import { docStore, replaceDocument, undo } from "./store";
+import { accountUi } from "./account";
+
+beforeEach(() => {
+  accountUi.view.signedIn = true;
+  accountUi.view.readOnly = false;
+});
 
 describe("Agent 变更清单（R5）", () => {
   it("工具名映射到动作词，未知工具落到 update", () => {

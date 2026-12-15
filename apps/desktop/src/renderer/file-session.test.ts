@@ -47,6 +47,7 @@ vi.stubGlobal("window", { sqraft: bridge });
 
 const { closeTabById, fileState, installFileSession, newDocument, saveDocument, saveDocumentAs } = await import("./file-session");
 const { activateTab, docStore } = await import("./store");
+const { accountUi } = await import("./account");
 const { MAX_DOC_TABS, createDocTab, docTabs, resetSessions, sessionState } = await import("./sessions");
 
 /** 清掉所有文档标签并回到 Home（先切走再清，门面才会重新挂到 Home 的 store 上）。 */
@@ -82,6 +83,8 @@ describe("新建文档开新标签", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     closeAllDocs();
+    accountUi.view.signedIn = true;
+    accountUi.view.readOnly = false;
   });
 
   it("新建不会顶掉当前文档，而是多一个标签并切过去", async () => {

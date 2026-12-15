@@ -24,6 +24,8 @@ import { assetEntryName, assetsForSave, loadAssets, resetAssets } from "./assets
 import { resetLinkedImages } from "./linked-images";
 import { fontEntryName, fontTable, fontsForSave, loadFonts, registerDocFonts, resetFonts } from "./fonts";
 import { showToast } from "./toast";
+import { accountCanEdit, accountCanUse } from "./account";
+import { notifyEditBlocked } from "./edit-guard";
 import { logError, logInfo, logWarn } from "./log";
 import { t } from "./i18n";
 import { tabLabel } from "./tab-label";
@@ -33,6 +35,9 @@ import { renderThumbnail, renderThumbnailAsync } from "./canvas/thumbnail";
 
 /** 保存入口来源：区分快捷键/菜单、工具栏、关窗流程，排查"点了没反应"时先看这里。 */
 export type SaveSource = "direct" | "action" | "toolbar" | "close" | "replace";
+
+/** 只读转场时的「保存并关闭」：允许一次受控保存，不放开普通编辑。 */
+let transitionSave = false;
 
 /**
  * 活动标签的文件状态。
@@ -204,6 +209,10 @@ function tabLimitReached(): boolean {
  * 到上限时只提示，返回 false。
  */
 export async function newDocument(): Promise<boolean> {
+  if (!accountCanEdit.value) {
+    notifyEditBlocked();
+    return false;
+  }
   if (tabLimitReached()) return false;
   const tab = createDocTab(createEmptyDoc());
   activateTab(tab.id);
@@ -218,6 +227,10 @@ export async function newDocument(): Promise<boolean> {
  * 与新建一样开新标签，不动当前文档。
  */
 export async function openGeneratedDocument(title: string, state: DocState): Promise<boolean> {
+  if (!accountCanEdit.value) {
+    notifyEditBlocked();
+    return false;
+  }
   if (tabLimitReached()) return false;
   const tab = createDocTab(state, { name: title });
   activateTab(tab.id);
@@ -264,6 +277,27 @@ export async function closeTabById(id: string): Promise<boolean> {
 export async function closeDocument(): Promise<void> {
   if (!ui.docOpen) return;
   await closeTabById(activeSession().id);
+}
+
+/** 关闭全部文档标签；任一取消就停下并返回 false（已关掉的不回滚）。 */
+export async function closeAllDocuments(): Promise<boolean> {
+  for (const tab of [...docTabs()]) {
+    if (!(await closeTabById(tab.id))) return false;
+  }
+  return true;
+}
+
+/** 保存所有脏标签；任一失败 / 取消返回 false。只读转场时允许这一次受控保存。 */
+export async function saveAllDocuments(): Promise<boolean> {
+  transitionSave = true;
+  try {
+    for (const tab of docTabs()) {
+      if (tab.store.isDirty && !(await saveDocument("close", tab))) return false;
+    }
+    return true;
+  } finally {
+    transitionSave = false;
+  }
 }
 
 /**
@@ -393,6 +427,10 @@ export async function reloadActiveDocument(): Promise<boolean> {
 
 /** 打开系统对话框并载入文档；取消时什么都不变。 */
 export async function openDocument(): Promise<boolean> {
+  if (!accountCanUse.value) {
+    notifyEditBlocked();
+    return false;
+  }
   const started = Date.now();
   const result = await bridge.file.open();
   logInfo("open: dialog result", { status: result.status, ms: Date.now() - started });
@@ -406,6 +444,10 @@ export async function openDocument(): Promise<boolean> {
 
 /** 按已知路径打开（最近列表 / 拖拽 / 双击文件 / 第二实例）。 */
 export async function openDocumentPath(path: string): Promise<boolean> {
+  if (!accountCanUse.value) {
+    notifyEditBlocked();
+    return false;
+  }
   const started = Date.now();
   const result = await bridge.file.openPath(path);
   logInfo("open: path result", { path, status: result.status, ms: Date.now() - started });
@@ -488,6 +530,10 @@ function guardedSave(tab: TabSession, source: SaveSource, task: () => Promise<bo
 
 /** 保存到目标标签的文件（默认活动标签）；没有路径时等价于另存为。 */
 export function saveDocument(source: SaveSource = "direct", target?: TabSession): Promise<boolean> {
+  if (!accountCanEdit.value && !(transitionSave && accountCanUse.value)) {
+    notifyEditBlocked();
+    return Promise.resolve(false);
+  }
   const tab = target ?? activeSession();
   if (tab.kind !== "doc") return Promise.resolve(false);
   return guardedSave(tab, source, () => runSave(source, tab));
@@ -575,6 +621,10 @@ export function saveDocumentAs(
   reason: "direct" | "conflict" = "direct",
   target?: TabSession,
 ): Promise<boolean> {
+  if (!accountCanEdit.value && !(transitionSave && accountCanUse.value)) {
+    notifyEditBlocked();
+    return Promise.resolve(false);
+  }
   const tab = target ?? activeSession();
   if (tab.kind !== "doc") return Promise.resolve(false);
   return guardedSave(tab, source, () => runSaveAs(source, reason, tab));

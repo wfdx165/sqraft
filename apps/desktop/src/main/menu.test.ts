@@ -271,7 +271,7 @@ describe("主进程命令派发", () => {
 
 describe("菜单按会话状态置灰", () => {
   // 模块级状态会留在后面的用例里：测完恢复成"有文档、不在演示"
-  afterEach(() => setMenuState({ docOpen: true, presenting: false }));
+  afterEach(() => setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: false }));
 
   /** 按中文标签取菜单项（测试默认语言是 zh-CN）。 */
   function itemAt(label: string, platform: NodeJS.Platform = "darwin"): MenuItemConstructorOptions | undefined {
@@ -291,7 +291,7 @@ describe("菜单按会话状态置灰", () => {
   ];
 
   it("没有文档时，需要文档的项全部置灰", () => {
-    setMenuState({ docOpen: false, presenting: false });
+    setMenuState({ docOpen: false, presenting: false, signedIn: true, readOnly: false, locked: false });
     for (const label of docOnly) {
       expect(itemAt(label)?.enabled, label).toBe(false);
     }
@@ -303,14 +303,14 @@ describe("菜单按会话状态置灰", () => {
   });
 
   it("没有文档时，新建/打开/复制/剪切/粘贴/全选仍可用", () => {
-    setMenuState({ docOpen: false, presenting: false });
+    setMenuState({ docOpen: false, presenting: false, signedIn: true, readOnly: false, locked: false });
     for (const label of ["新建", "打开…", "复制", "剪切", "粘贴", "全选"]) {
       expect(itemAt(label)?.enabled, label).not.toBe(false);
     }
   });
 
   it("打开文档后全部恢复", () => {
-    setMenuState({ docOpen: true, presenting: false });
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: false });
     for (const label of [...docOnly, "导出为"]) {
       expect(itemAt(label)?.enabled, label).not.toBe(false);
     }
@@ -320,10 +320,45 @@ describe("菜单按会话状态置灰", () => {
   });
 
   it("演示中除「演示」外全灰", () => {
-    setMenuState({ docOpen: true, presenting: true });
+    setMenuState({ docOpen: true, presenting: true, signedIn: true, readOnly: false, locked: false });
     for (const label of ["保存", "撤销", "放大", "复制", "粘贴", "导出为"]) {
       expect(itemAt(label)?.enabled, label).toBe(false);
     }
     expect(itemAt("演示")?.enabled).not.toBe(false);
+  });
+
+  it("未登录时文件 / 编辑动作置灰，最近打开不可用", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: false, readOnly: false, locked: false });
+    for (const label of ["新建", "打开…", "保存", "另存为…", "插入图片…", "撤销", "重做", "导出为"]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+    expect(itemAt("打开最近")?.enabled).toBe(false);
+  });
+
+  it("只读时禁止编辑 / 保存 / 导出 / 剪切粘贴，打开与查看仍可用", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: true, locked: false });
+    for (const label of [
+      "新建",
+      "插入图片…",
+      "保存",
+      "另存为…",
+      "导出为",
+      "撤销",
+      "重做",
+      "剪切",
+      "粘贴",
+    ]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+    for (const label of ["打开…", "打开最近", "复制", "全选", "关闭文档", "演示"]) {
+      expect(itemAt(label)?.enabled, label).not.toBe(false);
+    }
+  });
+
+  it("锁定时所有操作项置灰", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: true });
+    for (const label of ["新建", "打开…", "打开最近", "保存", "撤销", "复制", "粘贴", "导出为"]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
   });
 });

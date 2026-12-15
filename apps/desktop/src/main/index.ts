@@ -1,19 +1,20 @@
 import { app, BrowserWindow, nativeTheme, screen, session, shell } from "electron";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { legacyDotDirOf, migrateFromLegacyDotDir, relocateImageCache, userDataDirOf } from "./data-dir";
 import { attachCloseGuard, registerCloseChannels } from "./close-guard";
 import { registerFileChannels } from "./ipc";
 import { registerDocProtocol, registerDocSchemePrivileges } from "./doc-stream";
 import { registerImageCacheChannels } from "./image-cache";
 import { initProxy, registerNetworkChannels } from "./net/proxy";
-import { registerMcpChannels, shutdownMcp, startMcp } from "./mcp";
+import { registerMcpChannels, shutdownMcp } from "./mcp";
+import { acceptOpen, handleProtocolUrl, initAccount, registerAccountChannels, shutdownAccount } from "./account";
 import { logApp } from "./mcp/log";
 import { removeStaleCliLink } from "./mcp/setup";
 import { initLogFile } from "./log-file";
 import { rebuildMenu, registerMenuChannels, setMenuState } from "./menu";
 import { initMainI18n } from "./i18n";
-import { currentPreferences, initRecentFiles, requestOpen, saveWindowBounds } from "./recent-state";
+import { currentPreferences, initRecentFiles, requestOpen, saveWindowBounds, setOpenGate } from "./recent-state";
 import { initUpdater, installOnQuit, registerUpdateChannels, scheduleAutoCheck } from "./updater";
 import { restoreBounds } from "./window-state";
 
@@ -70,11 +71,24 @@ if (!hasLock) {
 } else {
   app.on("second-instance", (_event, argv) => {
     focusMainWindow();
+    const protocol = argv.find((arg) => arg.startsWith("sqraft://"));
+    if (protocol) {
+      logApp("info", "second instance protocol");
+      handleProtocolUrl(protocol);
+      return;
+    }
     const path = pathFromArgs(argv);
     logApp("info", "second instance", { path: path ?? undefined });
     if (path) requestOpen(path);
   });
 }
+
+// macOS 深链：必须在 ready 之前注册；冷启动事件由账号模块缓存到 initAccount 之后。
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  logApp("info", "open-url event", { scheme: url.startsWith("sqraft://") ? "sqraft" : "other" });
+  handleProtocolUrl(url);
+});
 
 // macOS：双击 .sqraft / 拖到 Dock 图标
 app.on("open-file", (event, path) => {
@@ -181,7 +195,7 @@ function createWindow(): void {
   window.on("closed", () => {
     logApp("info", "window closed");
     // 渲染层没了，菜单不能还停在"有文档"的样子（macOS 关窗后应用还活着）
-    setMenuState({ docOpen: false, presenting: false });
+    setMenuState({ docOpen: false, presenting: false, signedIn: false, readOnly: false, locked: false });
   });
 
   // 记住窗口位置：拖动/缩放时防抖写盘，关闭前再兜一次
@@ -209,6 +223,16 @@ function createWindow(): void {
   else void window.loadFile(join(__dirname, "../renderer/index.html"));
 }
 
+/** 注册 `sqraft://` 协议；dev 下 Electron 需要显式带上入口脚本。 */
+function registerProtocol(): void {
+  const defaultApp = (process as NodeJS.Process & { defaultApp?: boolean }).defaultApp;
+  if (defaultApp && process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient("sqraft", process.execPath, [resolve(process.argv[1]!)]);
+  } else {
+    app.setAsDefaultProtocolClient("sqraft");
+  }
+}
+
 app.whenReady().then(async () => {
   logApp("info", "app ready", {
     version: app.getVersion(),
@@ -226,11 +250,21 @@ app.whenReady().then(async () => {
   registerCloseChannels();
   registerMenuChannels();
   registerMcpChannels();
+  registerAccountChannels();
   await initRecentFiles();
+  // 代理必须在账号校验与更新器出网之前应用（ADR-0050）
+  await initProxy();
+  // 账号必须在建窗之前恢复：首帧就要知道是登录门、锁定页还是工作台
+  try {
+    await initAccount();
+  } catch (error) {
+    logApp("error", "account init failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  setOpenGate((path) => acceptOpen(path));
   // 偏好里没有 language 时按 auto；解析出实际语言后再建一次菜单
   initMainI18n(currentPreferences().language ?? "auto");
-  // 代理必须在更新器起来之前应用：更新器启动 5 秒后就会出网（ADR-0050）
-  await initProxy();
   rebuildMenu();
   // 更新器依赖偏好（节流时间、已下载版本），必须排在 initRecentFiles 之后
   await initUpdater();
@@ -248,12 +282,14 @@ app.whenReady().then(async () => {
       error: error instanceof Error ? error.message : String(error),
     });
   });
-  void startMcp(app.getVersion());
   // 摄像头、麦克风、通知、定位等一律拒绝：本期没有任何一项需要
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
 
+  registerProtocol();
   createWindow();
   scheduleAutoCheck();
+  const protocol = process.argv.find((arg) => arg.startsWith("sqraft://"));
+  if (protocol) handleProtocolUrl(protocol);
   const initial = pathFromArgs(process.argv);
   if (initial) requestOpen(initial);
 
@@ -266,6 +302,7 @@ app.on("web-contents-created", (_event, contents) => hardenContents(contents));
 
 app.on("before-quit", () => {
   logApp("info", "before-quit");
+  shutdownAccount();
   shutdownMcp();
 });
 

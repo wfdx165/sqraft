@@ -7,6 +7,7 @@
  */
 import { hooks, ui } from "./store";
 import { t } from "./i18n";
+import { ensureEditable } from "./edit-guard";
 
 function editableTarget(): HTMLElement | null {
   const el = document.activeElement as HTMLElement | null;
@@ -49,6 +50,7 @@ export async function pasteFromClipboard(): Promise<void> {
 
   // 2) 画布：优先级 sqraft 节点 > 图片 > 文本
   if (!ui.docOpen) return;
+  if (!ensureEditable()) return;
   if (await hooks.pasteNodes()) return;
   const bytes = await window.sqraft.app.readClipboardImage();
   if (!bytes) return;

@@ -10,6 +10,7 @@ import { docStore, select } from "../store";
 import { showToast } from "../toast";
 import { t } from "../i18n";
 import { logWarn } from "../log";
+import { ensureEditable } from "../edit-guard";
 import { insertSvgFrame } from "./svg-insert";
 
 /** SVG 源文件上限（与导入规格一致）。 */
@@ -44,6 +45,7 @@ export async function insertImages(
   anchor?: { x: number; y: number },
   options: { svgAsImage?: boolean } = {},
 ): Promise<void> {
+  if (!ensureEditable()) return;
   // 落在哪一页：拖放点/视口中心下的页面优先，其次活动页。
   // 只认 activePageId 的话，拖动模式或视角停在别的页时图片会插到看不见的页里。
   const under = anchor ? deps.pageAt(anchor.x, anchor.y) : null;
@@ -151,6 +153,7 @@ export async function insertFromFiles(
   anchor?: { x: number; y: number },
   options: { svgAsImage?: boolean } = {},
 ): Promise<void> {
+  if (!ensureEditable()) return;
   const payload: { bytes: Uint8Array; name: string }[] = [];
   for (const file of Array.from(files)) {
     if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|gif|svg)$/i.test(file.name)) continue;
@@ -168,6 +171,10 @@ export function dropImages(
   const files = event.dataTransfer?.files;
   if (!files || files.length === 0) return;
   if (Array.from(files).some((file) => file.name.toLowerCase().endsWith(".sqraft"))) return;
+  if (!ensureEditable()) {
+    event.preventDefault();
+    return;
+  }
   event.preventDefault();
   const rect = canvas?.getBoundingClientRect();
   const anchor = rect

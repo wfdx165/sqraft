@@ -16,6 +16,7 @@ import { localizeError } from "../errors";
 import { docStore, hooks, select, switchMode, ui } from "../store";
 import { showToast } from "../toast";
 import { t } from "../i18n";
+import { ensureEditable } from "../edit-guard";
 import { iconVector } from "./convert";
 import { loadIconCatalog, type IconEntry } from "./catalog";
 import { ICON_DEFAULT_COLOR, ICON_NAME_PREFIX, ICON_STROKE } from "./constants";
@@ -91,6 +92,7 @@ export function insertIconFromPanel(
   size: number,
   options: InsertIconOptions = {},
 ): NodeId | null {
+  if (!ensureEditable()) return null;
   const initialPage = currentPage();
   if (!initialPage) {
     showToast(t("icons.noPage"), "error");
@@ -143,6 +145,7 @@ export async function dropIcon(
   const name = event.dataTransfer?.getData("application/x-sqraft-icon");
   if (!name) return false;
   event.preventDefault();
+  if (!ensureEditable()) return true;
   const catalog = await loadIconCatalog();
   const entry = catalog.icons.find((icon) => icon.name === name);
   if (!entry) return true;
@@ -213,7 +216,7 @@ export async function replaceIconIn(
 
 /** UI 入口：替换并保持选中。锁定图标不进入替换流程。 */
 export async function replaceIcon(frameId: NodeId, entry: IconEntry): Promise<void> {
-  if (isLocked(frameId)) return;
+  if (isLocked(frameId) || !ensureEditable()) return;
   switchMode("edit");
   if (await replaceIconIn(docStore, frameId, entry)) select([frameId]);
 }

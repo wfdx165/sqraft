@@ -78,9 +78,15 @@ async function openDoc(): Promise<string> {
 }
 
 describe("MCP 宿主只执行一次", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetHostState();
     vi.resetModules();
+    // vi.resetModules 会重造渲染层账号模块，补一次已登录可编辑的默认状态
+    const { accountUi } = await import("./account");
+    accountUi.loaded = true;
+    accountUi.view.signedIn = true;
+    accountUi.view.phase = "ok";
+    accountUi.view.readOnly = false;
   });
 
   it("HMR 重新执行模块后只保留一份监听", async () => {
@@ -226,9 +232,15 @@ describe("MCP 宿主只执行一次", () => {
 });
 
 describe("文档工具的目标标签", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetHostState();
     vi.resetModules();
+    // vi.resetModules 会重造渲染层账号模块，补一次已登录可编辑的默认状态
+    const { accountUi } = await import("./account");
+    accountUi.loaded = true;
+    accountUi.view.signedIn = true;
+    accountUi.view.phase = "ok";
+    accountUi.view.readOnly = false;
   });
 
   it("缺 tabId 直接拒绝，读写工具都不跑，文档零改动", async () => {

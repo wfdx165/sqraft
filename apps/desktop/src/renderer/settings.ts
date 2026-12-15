@@ -8,9 +8,16 @@
 import { reactive } from "vue";
 import { paletteUi, togglePalette } from "./palette";
 
-export type SettingsSection = "general" | "network" | "mcp" | "shortcuts" | "advanced";
+export type SettingsSection = "general" | "account" | "network" | "mcp" | "shortcuts" | "advanced";
 
-export const SETTINGS_SECTIONS: readonly SettingsSection[] = ["general", "network", "mcp", "shortcuts", "advanced"];
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
+  "general",
+  "account",
+  "network",
+  "mcp",
+  "shortcuts",
+  "advanced",
+];
 
 export const settingsUi = reactive({
   open: false,

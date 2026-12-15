@@ -45,6 +45,7 @@ import { getLanguagePreference, getLocale, setMainLanguage, t } from "./i18n";
 import { isLanguagePreference } from "../shared/i18n";
 import { normalizeExportSettings } from "./preferences";
 import { rebuildMenu } from "./menu";
+import { isLocked, isSignedIn } from "./account";
 
 const SQRAFT_FILTER = () => [{ name: t("fileFilter.sqraft"), extensions: ["sqraft"] }];
 
@@ -89,6 +90,7 @@ export function registerFileChannels(): void {
   });
 
   ipcMain.handle(CHANNELS.fileOpen, async (event): Promise<OpenFileResult> => {
+    if (!isSignedIn() || isLocked()) return { status: "error", message: t("account.toast.loginRequired") };
     const window = windowOf(event.sender);
     const started = Date.now();
     const result = window
@@ -126,6 +128,7 @@ export function registerFileChannels(): void {
   });
 
   ipcMain.handle(CHANNELS.fileOpenPath, async (_event, path: string): Promise<OpenFileResult> => {
+    if (!isSignedIn() || isLocked()) return { status: "error", message: t("account.toast.loginRequired") };
     const started = Date.now();
     try {
       const file = await stageDocument(path);

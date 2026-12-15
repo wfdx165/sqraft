@@ -22,6 +22,8 @@ export interface DownloadRequest {
   sha256: string;
   /** 期望体积（可选）：用来在下载前提醒磁盘空间，也用于进度分母。 */
   size?: number;
+  /** 仅开发 / 测试：放行本机 HTTP 资产地址 */
+  allowLocalHttp?: boolean;
   onProgress?: (received: number, total: number | null) => void;
 }
 
@@ -116,9 +118,10 @@ export class DownloadWatchdog {
 async function openStream(
   url: string,
   watchdog: DownloadWatchdog,
+  allowLocalHttp: boolean,
 ): Promise<{ headers: Record<string, string | string[]>; stream: Readable }> {
   const response = await requestStream(url, {
-    policy: isTrustedUpdateUrl,
+    policy: (candidate) => isTrustedUpdateUrl(candidate, { allowLocalHttp }),
     signal: watchdog.signal,
     maxRedirects: MAX_REDIRECTS,
     // 不压缩：content-length 才是真实字节数，进度与"收全了没有"的判断都靠它
@@ -137,7 +140,7 @@ export async function downloadVerified(request: DownloadRequest): Promise<void> 
 
   const watchdog = new DownloadWatchdog();
   try {
-    const response = await openStream(request.url, watchdog);
+    const response = await openStream(request.url, watchdog, request.allowLocalHttp === true);
     watchdog.connected();
 
     const lengthHeader = headerOf(response.headers, "content-length");

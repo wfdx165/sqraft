@@ -27,7 +27,7 @@ let recentFiles: string[] = [];
  * 会话状态（渲染层推送）：没有文档时大部分动作无处落地，演示中渲染层会丢弃所有动作。
  * 菜单要跟这个状态一致，否则点下去只是静默失败。
  */
-let menuState: MenuState = { docOpen: false, presenting: false };
+let menuState: MenuState = { docOpen: false, presenting: false, signedIn: false, readOnly: false, locked: false };
 
 /**
  * 即使没有文档也保持可用的菜单项：它们先判断焦点是否在输入框，走原生 `execCommand`。
@@ -44,8 +44,19 @@ const MENU_ALWAYS_ENABLED: ReadonlySet<CommandId> = new Set([
 export function setMenuState(next: MenuState): void {
   const docOpen = next.docOpen === true;
   const presenting = next.presenting === true;
-  if (docOpen === menuState.docOpen && presenting === menuState.presenting) return;
-  menuState = { docOpen, presenting };
+  const signedIn = next.signedIn === true;
+  const readOnly = next.readOnly === true;
+  const locked = next.locked === true;
+  if (
+    docOpen === menuState.docOpen &&
+    presenting === menuState.presenting &&
+    signedIn === menuState.signedIn &&
+    readOnly === menuState.readOnly &&
+    locked === menuState.locked
+  ) {
+    return;
+  }
+  menuState = { docOpen, presenting, signedIn, readOnly, locked };
   rebuildMenu();
 }
 
@@ -73,10 +84,32 @@ function keyOf(action: string): string {
   return bindings[action] ?? DEFAULT_BINDINGS[action] ?? "";
 }
 
-/** 菜单项是否可点：演示模式优先，其次看是否需要文档。 */
+/** 只读时禁用的编辑类动作；打开、关闭、查看、复制不受影响。 */
+const READ_ONLY_BLOCKED: ReadonlySet<CommandId> = new Set([
+  "file.new",
+  "file.insertImage",
+  "file.save",
+  "file.saveAs",
+  "file.exportPng1",
+  "file.exportPng2",
+  "file.exportPng4",
+  "file.exportSvg",
+  "file.exportMatrix",
+  "edit.undo",
+  "edit.redo",
+  "edit.cut",
+  "edit.paste",
+]);
+
+/** 菜单项是否可点：演示模式优先，其次看账号状态与是否需要文档。 */
 function isMenuEnabled(action: CommandId): boolean {
   if (menuState.presenting && action !== "view.present") return false;
+  if (menuState.locked) return false;
+  // 只读判断必须在 MENU_ALWAYS_ENABLED 之前：cut / paste 虽然在 always 名单里，
+  // 只读时也要置灰（输入框内的原生复制粘贴由渲染层自己处理）。
+  if (menuState.readOnly && READ_ONLY_BLOCKED.has(action)) return false;
   if (MENU_ALWAYS_ENABLED.has(action)) return true;
+  if (!menuState.signedIn) return false;
   return menuState.docOpen || commandOf(action).requires !== "doc";
 }
 
@@ -250,7 +283,12 @@ export function buildTemplate(
       actionItem("file.saveAs", mac),
       {
         label: t("menu.exportAs"),
-        enabled: menuState.docOpen && !menuState.presenting,
+        enabled:
+          menuState.signedIn &&
+          !menuState.locked &&
+          !menuState.readOnly &&
+          menuState.docOpen &&
+          !menuState.presenting,
         submenu: [
           actionItem("file.exportPng1", mac),
           actionItem("file.exportPng2", mac),
@@ -272,12 +310,16 @@ export function buildTemplate(
       { type: "separator" },
       {
         label: t("menu.openRecent"),
+        enabled: menuState.signedIn && !menuState.locked && !menuState.presenting,
         submenu:
           recentFiles.length === 0
             ? [{ label: t("menu.noRecent"), enabled: false }]
             : recentFiles.map((path) => ({
                 label: basename(path),
+                enabled: menuState.signedIn && !menuState.locked && !menuState.presenting,
                 click: () => {
+                  // 菜单展开期间账号可能变化：点击时再校验一次，不只依赖 enabled
+                  if (!menuState.signedIn || menuState.locked || menuState.presenting) return;
                   const target = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
                   target?.webContents.send(CHANNELS.fileOpenRequest, path);
                 },

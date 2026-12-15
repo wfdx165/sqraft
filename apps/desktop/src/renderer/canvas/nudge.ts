@@ -6,6 +6,7 @@
  */
 import type { Command } from "@sqraft/core";
 import { docStore, ui } from "../store";
+import { accountCanEdit } from "../account";
 import { isLocked } from "./hit";
 
 const IDLE_MS = 150;
@@ -43,6 +44,7 @@ export function flushNudge(): void {
 }
 
 export function nudgeSelection(dx: number, dy: number): void {
+  if (!accountCanEdit.value) return;
   const ids = movableIds();
   if (ids.length === 0) return;
 
