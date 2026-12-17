@@ -1,8 +1,9 @@
 /**
  * 网络代理的 Electron 胶水（ADR-0050）。
  *
- * - 一处配置作用于 `session.defaultSession`：更新检查、更新包下载、外链图，
- *   以及以后账号登录都自动继承；MCP 走 `127.0.0.1`，由默认绕过规则挡在外面。
+ * - 一处配置同时作用于 `session.defaultSession` 与出网无缓存 session
+ *   （`http-session.ts`，账号 / 更新 / 外链图共用）：更新检查、更新包下载、外链图，
+ *   以及账号登录都自动继承；MCP 走 `127.0.0.1`，由默认绕过规则挡在外面。
  * - 改设置立即生效：`setProxy` 只影响新请求，所以**代理规则变化**时还要
  *   `closeAllConnections()` 掐掉挂在旧代理上的连接。代价是正在进行的下载会失败
  *   （由看门狗收尾、下次检查重来），这是"立即生效"的必要开销，不是 bug；
@@ -39,6 +40,7 @@ import {
 } from "./config";
 import { requestStatus } from "./client";
 import { proxyCredentialsFor, setActiveProxyCredentials } from "./credentials";
+import { netSession } from "./http-session";
 import { probeSystemProxy } from "./system-proxy";
 
 let prefs: StoredNetworkPreferences = { mode: "system" };
@@ -81,13 +83,18 @@ async function applyProxy(reason: "init" | "settings"): Promise<void> {
       : null,
   );
 
-  await session.defaultSession.setProxy(resolved.config);
+  const httpSession = netSession();
+  await Promise.all([
+    session.defaultSession.setProxy(resolved.config),
+    httpSession.setProxy(resolved.config),
+  ]);
   // 已建立的连接仍挂在旧代理上：规则变了就关掉它们，新请求才会按新配置走。
   // 代价是进行中的下载会失败（由看门狗收尾，下次检查重来）——所以只在规则**真的**变化时做：
   // 只改用户名 / 密码 / 绕过列表时没有旧连接要放弃，别白白打断正在跑的下载。
   const nextRules = JSON.stringify(resolved.config);
   if (nextRules !== appliedRules) {
     session.defaultSession.closeAllConnections();
+    httpSession.closeAllConnections();
     appliedRules = nextRules;
   }
 

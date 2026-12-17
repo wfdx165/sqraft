@@ -2,7 +2,8 @@
  * 按倍率导出 PNG：给「复制为图片」与「导出 PNG…」共用。
  *
  * 与 MCP 的 `screenshot` 不同，这里不吃当前缩放——画布缩放到 5% 时导出的图
- * 依然是 2× 的清晰图。选区导出透明背景，页面导出带页面背景。
+ * 依然是 2× 的清晰图。选区导出透明背景，页面导出带页面背景；可选先铺一层底色
+ * （PPTX 的透明页要白底且不含透明通道）。
  */
 import { subtreeWorldBounds, worldRect, type DocState, type NodeId, type Rect, type ThemeMode } from "@sqraft/core";
 import { Canvas2DBackend, drawDocument, type ResolvedImage, type Viewport } from "@sqraft/render";
@@ -22,6 +23,8 @@ export interface ExportRequest {
   ensureImage?: (assetId: string) => Promise<ResolvedImage | null>;
   /** 链接图的异步预载入口（可选）：导出前抓取/解码，失败不阻断导出 */
   ensureLinkedImage?: (url: string) => Promise<ResolvedImage | null>;
+  /** 先铺一层底色（如 PPTX 抽出的透明页合成白底）：缺省透明 */
+  background?: string;
   /**
    * 导出用的根主题（ADR-0042）：缺省取文档 `defaultTheme`；画布导出传当前预览主题，
    * 画板 / 页面自身的 `themeMode` 仍然在遍历里覆盖它。
@@ -96,6 +99,14 @@ export function renderPng(doc: DocState, request: ExportRequest): string {
   const backend = new Canvas2DBackend(ctx);
   const viewport: Viewport = { x: rect.x, y: rect.y, width, height, zoom: scale, dpr: 1 };
   backend.beginFrame(viewport);
+  // beginFrame 会 clearRect 并切到世界坐标变换；底色必须在它之后、用设备像素铺满
+  if (request.background) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = request.background;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
   drawDocument(backend, doc, {
     theme: request.theme ?? undefined,
     resolveImage: request.resolveImage,

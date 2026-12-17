@@ -55,7 +55,7 @@ const api: SqraftApi = {
     stat: (paths: string[]) => ipcRenderer.invoke(CHANNELS.fileStat, paths) as Promise<FileStat[]>,
     save: (request: SaveFileRequest) => ipcRenderer.invoke(CHANNELS.fileSave, request) as Promise<SaveFileResult>,
     saveAs: (request: SaveAsRequest) => ipcRenderer.invoke(CHANNELS.fileSaveAs, request) as Promise<SaveAsResult>,
-    exportFile: (request: { suggestedName: string; bytes: Uint8Array; format: "png" | "svg" }) =>
+    exportFile: (request: { suggestedName: string; bytes: Uint8Array; format: "png" | "svg" | "pptx" }) =>
       ipcRenderer.invoke(CHANNELS.fileExport, request) as Promise<SaveAsResult>,
     exportMatrix: (request: ExportMatrixRequest) =>
       ipcRenderer.invoke(CHANNELS.fileExportMatrix, request) as Promise<ExportMatrixResult>,
@@ -65,6 +65,9 @@ const api: SqraftApi = {
     gradientPresets: () => ipcRenderer.invoke(CHANNELS.prefsGradientPresets) as Promise<GradientValue[]>,
     setGradientPresets: (presets: GradientValue[]) =>
       ipcRenderer.invoke(CHANNELS.prefsSetGradientPresets, presets) as Promise<GradientValue[]>,
+    agentCursor: () => ipcRenderer.invoke(CHANNELS.prefsAgentCursor) as Promise<boolean>,
+    setAgentCursor: (enabled: boolean) =>
+      ipcRenderer.invoke(CHANNELS.prefsSetAgentCursor, enabled === true) as Promise<boolean>,
   },
   dialog: {
     unsaved: (names?: string[]) => ipcRenderer.invoke(CHANNELS.dialogUnsaved, names) as Promise<UnsavedChoice>,

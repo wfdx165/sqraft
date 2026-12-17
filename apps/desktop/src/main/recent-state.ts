@@ -55,14 +55,26 @@ export function currentPreferences(): Preferences {
 export async function updateMcpPreferences(patch: {
   port?: number | null;
   autoPort?: number | null;
+  agentCursor?: boolean;
 }): Promise<void> {
   const next: McpPreferences = { ...(preferences.mcp ?? {}) };
   if (patch.port === null) delete next.port;
   else if (patch.port !== undefined) next.port = patch.port;
   if (patch.autoPort === null) delete next.autoPort;
   else if (patch.autoPort !== undefined) next.autoPort = patch.autoPort;
+  if (patch.agentCursor !== undefined) next.agentCursor = patch.agentCursor;
   preferences = { ...preferences, mcp: next };
   await savePreferences(preferencesFile(), preferences);
+}
+
+/** Agent 光标开关：缺省开启（`mcp.agentCursor !== false`）。 */
+export function agentCursorPreference(): boolean {
+  return preferences.mcp?.agentCursor !== false;
+}
+
+export async function setAgentCursorPreference(enabled: boolean): Promise<boolean> {
+  await updateMcpPreferences({ agentCursor: enabled });
+  return enabled;
 }
 
 export async function saveWindowBounds(bounds: WindowBounds): Promise<void> {

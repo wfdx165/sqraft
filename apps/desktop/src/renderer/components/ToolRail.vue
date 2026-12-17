@@ -8,7 +8,7 @@
 import { computed } from "vue";
 import { docStore, switchMode, ui, type ToolKind } from "../store";
 import { accountCanEdit } from "../account";
-import { keyLabel, type ActionId } from "../shortcuts";
+import { keyLabel, runAction, type ActionId } from "../shortcuts";
 import { vTip } from "../tooltip";
 import { t } from "../i18n";
 import type { MessageKey } from "../../shared/i18n";
@@ -32,6 +32,16 @@ const hasPage = computed(() => {
 });
 
 const editable = computed(() => accountCanEdit.value);
+
+/** 一次性动作（弹选图框）：不占工具选中态；禁用时 tooltip 说清原因。 */
+const insertImageTip = computed(() => {
+  const label = !hasPage.value
+    ? t("toolbar.newPageFirst")
+    : !editable.value
+      ? t("account.toast.readOnly")
+      : t("shortcut.insertImage");
+  return { label, shortcut: keyLabel("file.insertImage") };
+});
 
 function pickTool(kind: ToolKind): void {
   if (!hasPage.value) return;
@@ -75,6 +85,19 @@ function pickTool(kind: ToolKind): void {
         @click="pickTool(tool.kind)"
       >
         <Icon :name="tool.icon" :size="15" />
+      </button>
+    </nav>
+
+    <span class="divider" />
+
+    <nav class="group">
+      <button
+        class="btn"
+        :disabled="!hasPage || !editable"
+        v-tip="insertImageTip"
+        @click="runAction('file.insertImage')"
+      >
+        <Icon name="image" :size="15" />
       </button>
     </nav>
   </div>

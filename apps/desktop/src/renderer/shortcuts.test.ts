@@ -33,6 +33,8 @@ vi.stubGlobal("window", {
 });
 
 const { ACTIONS, GROUP_ORDER, installShortcuts, keyLabel, registerShortcuts } = await import("./shortcuts");
+const { exportMatrixUi, exportPptxUi } = await import("./store");
+const { settingsUi } = await import("./settings");
 
 /** 造一个带 ⌘ 的字母键事件（只带分发路径会读到的字段）。 */
 function metaKey(letter: string, repeat = false): KeyboardEvent {
@@ -41,6 +43,22 @@ function metaKey(letter: string, repeat = false): KeyboardEvent {
     repeat,
     key: letter.toLowerCase(),
     code: `Key${letter.toUpperCase()}`,
+    metaKey: true,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: null,
+    preventDefault: vi.fn(),
+  } as unknown as KeyboardEvent;
+}
+
+/** ⌘/（固定设置入口）。 */
+function metaSlash(): KeyboardEvent {
+  return {
+    isComposing: false,
+    repeat: false,
+    key: "/",
+    code: "Slash",
     metaKey: true,
     ctrlKey: false,
     altKey: false,
@@ -94,6 +112,50 @@ describe("按键的重复分发", () => {
     expect(logged.filter((entry) => entry.event === "action")).toHaveLength(1);
 
     off();
+    uninstall();
+  });
+
+  it("导出对话框打开时其余快捷键让位，关闭后恢复", () => {
+    logged.length = 0;
+    const run = vi.fn();
+    const off = registerShortcuts({ "file.save": run });
+    const uninstall = installShortcuts();
+    exportPptxUi.open = true;
+    try {
+      handler!(metaKey("S", false));
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      exportPptxUi.open = false;
+    }
+
+    handler!(metaKey("S", false));
+    expect(run).toHaveBeenCalledTimes(1);
+
+    off();
+    uninstall();
+  });
+
+  it("导出对话框打开时 ⌘/ 也不再打开设置，关闭后恢复", () => {
+    const uninstall = installShortcuts();
+    settingsUi.open = false;
+    try {
+      for (const overlay of [exportMatrixUi, exportPptxUi]) {
+        overlay.open = true;
+        try {
+          handler!(metaSlash());
+          expect(settingsUi.open).toBe(false);
+        } finally {
+          overlay.open = false;
+        }
+      }
+    } finally {
+      settingsUi.open = false;
+    }
+
+    handler!(metaSlash());
+    expect(settingsUi.open).toBe(true);
+    expect(settingsUi.section).toBe("shortcuts");
+    settingsUi.open = false;
     uninstall();
   });
 });

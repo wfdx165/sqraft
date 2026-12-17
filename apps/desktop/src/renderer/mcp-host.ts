@@ -4,9 +4,10 @@
  */
 import { reactive, watch } from "vue";
 import { MUTATING_TOOLS, makeExecutor, requiresTabId, toMCPManifest, type ToolExecutor } from "@sqraft/ai-tools";
-import type { NodeId, ThemeMode } from "@sqraft/core";
+import { worldRect, type NodeId, type Rect, type ThemeMode } from "@sqraft/core";
 import type { McpClientInfo, McpStatus } from "../shared/ipc";
 import {
+  agentActivity,
   beginAgentActivity,
   endAgentActivity,
   isCrossPage,
@@ -17,6 +18,7 @@ import {
   resetAgentActivity,
   setAgentTargets,
 } from "./canvas/agent-activity";
+import { readCursorCue, resetAgentCursor, writeCursorCue } from "./canvas/agent-cursor";
 import { hooks, ui } from "./store";
 import { accountCanEdit, accountUi } from "./account";
 import { MAX_DOC_TABS, activeSession, docTabs, sessionState, type TabSession } from "./sessions";
@@ -106,7 +108,10 @@ interface CallWindow {
   sessionId: string;
   tool: string;
   label: string;
+  args: Record<string, unknown>;
   changes: Set<NodeId>;
+  /** 调用前被点名节点的世界矩形（删除后节点已不在文档里，光标还能飞到它原来的位置） */
+  preRect: Rect | null;
   off: () => void;
 }
 
@@ -186,12 +191,21 @@ function beginAgentCall(
     const activity = mcpUi.activity;
     if (activity?.running) publishAgentTargets(session, activity.tool, activity.label, true);
   });
-  collecting = { sessionId: session.id, tool, label: displayClientLabel(clientLabel), changes, off };
+  const nodeId = args.nodeId;
+  const preRect = typeof nodeId === "string" ? worldRect(session.store.doc, nodeId) : null;
+  collecting = {
+    sessionId: session.id,
+    tool,
+    label: displayClientLabel(clientLabel),
+    args,
+    changes,
+    preRect,
+    off,
+  };
   deleteParent = null;
   preNames = captureAgentPreNames(session.store.doc, tool, args);
   // 不清清单：失败的调用没改文档，上一次成功的清单仍然准确；
   // 成功时由 finishAgentCall 覆盖（spec：保留到下一次调用覆盖）。
-  const nodeId = args.nodeId;
   if (tool === "delete_node" && typeof nodeId === "string") {
     deleteParent = session.store.doc.nodes[nodeId]?.parentId ?? null;
   }
@@ -239,6 +253,22 @@ function finishAgentCall(session: TabSession, ok: boolean, value?: string): void
   if (!wasActive) {
     mcpUi.activity = null;
     return;
+  }
+  // Agent 光标：优先落在这次调用点名的节点上（不受布局写回的祖先容器影响）；
+  // 没有可落点就原地脉冲
+  if (window) {
+    hooks.playAgentCursor(
+      writeCursorCue({
+        doc: session.store.doc,
+        tool: window.tool,
+        args: window.args,
+        value,
+        changed: window.changes,
+        preRect: window.preRect,
+        fallbackRects: agentActivity.rects,
+        label: window.label,
+      }),
+    );
   }
   endAgentActivity();
   hooks.requestRepaint();
@@ -557,6 +587,10 @@ export function installMcpHost(): void {
         if (mutates) beginAgentCall(session, name, clientLabel, args);
         value = await executorFor(session)(name, args);
         ok = true;
+        // 只读调用不碰活动痕迹（agentActivity / 胶囊），只播光标：有落点飞过去扫视，纯数据原地脉冲
+        if (!mutates && sessionState.activeId === session.id) {
+          hooks.playAgentCursor(readCursorCue(name, args, value, session.store.doc, displayClientLabel(clientLabel)));
+        }
         bridge.mcp.respond({ id, ok: true, value });
       } catch (error) {
         bridge.mcp.respond({ id, ok: false, error: agentErrorText(error) });
@@ -581,6 +615,7 @@ export function installMcpHost(): void {
       clearAgentReport();
       clearActivityTimer();
       resetAgentActivity();
+      resetAgentCursor();
       if (hostGlobal.__sqraftMcpHost === handle) hostGlobal.__sqraftMcpHost = undefined;
     },
   };

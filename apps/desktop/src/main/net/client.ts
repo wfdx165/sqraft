@@ -14,6 +14,7 @@ import type { Readable } from "node:stream";
 import { t } from "../i18n";
 import { isAcceptableRedirect } from "./config";
 import { proxyCredentialsFor } from "./credentials";
+import { netSession } from "./http-session";
 
 /** 每一跳都必须满足的规则（更新器的域名白名单就在这一层）。 */
 export type HopPolicy = (url: URL) => boolean;
@@ -83,6 +84,7 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
       url: url.toString(),
       method: options.method ?? "GET",
       redirect: "manual",
+      session: netSession(),
     });
     for (const [key, value] of Object.entries(options.headers ?? {})) request.setHeader(key, value);
     // 不要手动补 Content-Length：Electron 37 收到手动设置的长度会直接以
@@ -203,6 +205,14 @@ function stripSensitiveHeaders(options: RequestOptions): RequestOptions {
   return { ...options, headers };
 }
 
+/** 默认禁止任何中间缓存复用响应；调用方显式给出的 cache-control 优先（大小写不敏感）。 */
+function withNoStoreHeader(options: RequestOptions): RequestOptions {
+  const headers = { ...(options.headers ?? {}) };
+  const hasCacheControl = Object.keys(headers).some((key) => key.toLowerCase() === "cache-control");
+  if (!hasCacheControl) headers["cache-control"] = "no-store";
+  return { ...options, headers };
+}
+
 export async function requestStream(
   rawUrl: string,
   options: RequestOptions = {},
@@ -216,7 +226,7 @@ export async function requestStream(
   } catch {
     throw new Error(t("network.invalidUrl"));
   }
-  let hopOptions = options;
+  let hopOptions = withNoStoreHeader(options);
   let hopStartedAt = current.origin;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {

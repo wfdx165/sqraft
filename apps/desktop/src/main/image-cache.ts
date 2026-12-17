@@ -25,6 +25,7 @@ import { isHttpUrl as parseHttpUrl, isLinkLocalAddress as linkLocal } from "./im
 import { logApp } from "./mcp/log";
 import { imageUserAgent } from "./ua";
 import { proxyCredentialsFor } from "./net/credentials";
+import { netSession } from "./net/http-session";
 import { t } from "./i18n";
 
 /** 对外请求带的 UA：去掉 Electron 词（见 ua.ts），Chrome 版本跟 Electron 走 */
@@ -134,7 +135,7 @@ function headerOf(headers: Record<string, string | string[]>, name: string): str
  */
 function requestOnce(url: URL, headers: Record<string, string>, deadline: number): Promise<RawResult> {
   return new Promise((resolve, reject) => {
-    const request = net.request({ url: url.toString(), redirect: "manual" });
+    const request = net.request({ url: url.toString(), redirect: "manual", session: netSession() });
     for (const [key, value] of Object.entries(headers)) request.setHeader(key, value);
 
     // 代理要认证时只应答配置里的那台代理（ADR-0050）；站点自身的 401 保持默认取消
