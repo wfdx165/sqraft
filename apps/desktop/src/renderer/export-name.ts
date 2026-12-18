@@ -35,7 +35,7 @@ export function exportMatrixObjectName(doc: DocState, target: ExportNameTarget):
 export function exportFileName(
   docName: string,
   objectName: string,
-  ext: "png" | "svg" | "zip",
+  ext: "png" | "svg" | "zip" | "pptx",
   /** PNG 的导出倍率：文件名带上 @1 / @2 / @4，SVG / ZIP 始终不带 */
   scale = 1,
 ): string {

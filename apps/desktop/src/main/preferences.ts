@@ -55,6 +55,8 @@ export interface McpPreferences {
   port?: number;
   /** 自动模式上次成功监听的端口 */
   autoPort?: number;
+  /** 显示 Agent 光标（MCP 调用时的画布动画）；缺省 = true */
+  agentCursor?: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -142,7 +144,8 @@ function sanitizeMcp(value: unknown): McpPreferences | undefined {
   const next: McpPreferences = {};
   if (isValidPort(raw.port)) next.port = raw.port;
   if (isValidPort(raw.autoPort)) next.autoPort = raw.autoPort;
-  return next.port === undefined && next.autoPort === undefined ? undefined : next;
+  if (typeof raw.agentCursor === "boolean") next.agentCursor = raw.agentCursor;
+  return next.port === undefined && next.autoPort === undefined && next.agentCursor === undefined ? undefined : next;
 }
 
 function sanitizeNetwork(value: unknown): StoredNetworkPreferences | undefined {

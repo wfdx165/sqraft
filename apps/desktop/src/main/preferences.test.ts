@@ -99,11 +99,20 @@ describe("MCP 端口偏好", () => {
 
   it("显式端口与自动端口分开保存，读回时过滤非法值", async () => {
     const file = join(await tempDir(), "preferences.json");
-    await savePreferences(file, { recentFiles: [], mcp: { port: 7400, autoPort: 7332 } });
-    expect((await loadPreferences(file)).mcp).toEqual({ port: 7400, autoPort: 7332 });
+    await savePreferences(file, {
+      recentFiles: [],
+      mcp: { port: 7400, autoPort: 7332, agentCursor: false },
+    });
+    expect((await loadPreferences(file)).mcp).toEqual({ port: 7400, autoPort: 7332, agentCursor: false });
 
-    await writeFile(file, JSON.stringify({ recentFiles: [], mcp: { port: 80, autoPort: "x" } }));
+    await writeFile(file, JSON.stringify({ recentFiles: [], mcp: { port: 80, autoPort: "x", agentCursor: "no" } }));
     expect((await loadPreferences(file)).mcp).toBeUndefined();
+  });
+
+  it("只保存了 Agent 光标开关的 mcp 片段也保留", async () => {
+    const file = join(await tempDir(), "preferences.json");
+    await savePreferences(file, { recentFiles: [], mcp: { agentCursor: true } });
+    expect((await loadPreferences(file)).mcp).toEqual({ agentCursor: true });
   });
 });
 

@@ -108,6 +108,20 @@ describe("应用菜单", () => {
     }
   });
 
+  it("「插入图片…」不再出现在文件菜单（入口在左侧工具条，快捷键保留）", () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const items = flatten(buildTemplate(platform));
+      expect(items.some((item) => item.label === "插入图片…")).toBe(false);
+    }
+  });
+
+  it("文件 → 导出为包含 PPTX…，且受文档 / 只读 / 演示状态约束", () => {
+    const exportAs = flatten(buildTemplate("darwin")).find((item) => item.label === "导出为");
+    const labels = Array.isArray(exportAs?.submenu) ? exportAs!.submenu.map((item) => item.label) : [];
+    expect(labels).toEqual(["PNG 1×", "PNG 2×", "PNG 4×", "SVG", "导出多倍率…", "PPTX…"]);
+    expect(labels.at(-1)).toBe("PPTX…");
+  });
+
   it("Windows/Linux 的文件菜单也能打开设置", () => {
     for (const platform of ["win32", "linux"] as const) {
       const file = buildTemplate(platform).find((item) => item.label === "文件");
@@ -279,7 +293,6 @@ describe("菜单按会话状态置灰", () => {
   }
 
   const docOnly = [
-    "插入图片…",
     "保存",
     "另存为…",
     "关闭文档",
@@ -295,11 +308,11 @@ describe("菜单按会话状态置灰", () => {
     for (const label of docOnly) {
       expect(itemAt(label)?.enabled, label).toBe(false);
     }
-    // 导出整组：父项与四个子项都灰
+    // 导出整组：父项与六个子项都灰
     const exportAs = itemAt("导出为");
     expect(exportAs?.enabled).toBe(false);
     const children = Array.isArray(exportAs?.submenu) ? exportAs!.submenu : [];
-    expect(children.map((item) => item.enabled)).toEqual([false, false, false, false, false]);
+    expect(children.map((item) => item.enabled)).toEqual([false, false, false, false, false, false]);
   });
 
   it("没有文档时，新建/打开/复制/剪切/粘贴/全选仍可用", () => {
@@ -329,7 +342,7 @@ describe("菜单按会话状态置灰", () => {
 
   it("未登录时文件 / 编辑动作置灰，最近打开不可用", () => {
     setMenuState({ docOpen: true, presenting: false, signedIn: false, readOnly: false, locked: false });
-    for (const label of ["新建", "打开…", "保存", "另存为…", "插入图片…", "撤销", "重做", "导出为"]) {
+    for (const label of ["新建", "打开…", "保存", "另存为…", "撤销", "重做", "导出为"]) {
       expect(itemAt(label)?.enabled, label).toBe(false);
     }
     expect(itemAt("打开最近")?.enabled).toBe(false);
@@ -339,7 +352,6 @@ describe("菜单按会话状态置灰", () => {
     setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: true, locked: false });
     for (const label of [
       "新建",
-      "插入图片…",
       "保存",
       "另存为…",
       "导出为",
@@ -350,6 +362,43 @@ describe("菜单按会话状态置灰", () => {
     ]) {
       expect(itemAt(label)?.enabled, label).toBe(false);
     }
+    for (const label of ["打开…", "打开最近", "复制", "全选", "关闭文档", "演示"]) {
+      expect(itemAt(label)?.enabled, label).not.toBe(false);
+    }
+  });
+
+  it("锁定时所有操作项置灰", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: true });
+    for (const label of ["新建", "打开…", "打开最近", "保存", "撤销", "复制", "粘贴", "导出为"]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+  });
+
+  it("未登录时文件 / 编辑动作置灰，最近打开不可用", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: false, readOnly: false, locked: false });
+    for (const label of ["新建", "打开…", "保存", "另存为…", "撤销", "重做", "导出为"]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+    expect(itemAt("打开最近")?.enabled).toBe(false);
+  });
+
+  it("只读时禁止编辑 / 保存 / 导出 / 剪切粘贴，打开与查看仍可用", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: true, locked: false });
+    for (const label of [
+      "新建",
+      "保存",
+      "另存为…",
+      "导出为",
+      "撤销",
+      "重做",
+      "剪切",
+      "粘贴",
+    ]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+    const exportAs = itemAt("导出为");
+    const children = Array.isArray(exportAs?.submenu) ? exportAs!.submenu : [];
+    expect(children.every((item) => item.enabled === false)).toBe(true);
     for (const label of ["打开…", "打开最近", "复制", "全选", "关闭文档", "演示"]) {
       expect(itemAt(label)?.enabled, label).not.toBe(false);
     }

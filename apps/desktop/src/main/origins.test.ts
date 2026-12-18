@@ -15,11 +15,12 @@ describe("站点地址解析", () => {
   });
 
   it("打包版忽略环境变量，固定使用生产地址", () => {
-    expect(
-      resolveOrigins({
-        isPackaged: true,
-        env: { SQRAFT_APP_ORIGIN: "http://evil.example", SQRAFT_API_ORIGIN: "http://evil.example/api" },
-      }),
-    ).toEqual({ appOrigin: "https://sqraft.design", apiOrigin: "https://api.sqraft.design" });
+    const origins = resolveOrigins({
+      isPackaged: true,
+      env: { SQRAFT_APP_ORIGIN: "http://evil.example", SQRAFT_API_ORIGIN: "http://evil.example/api" },
+    });
+    expect(origins).toEqual({ appOrigin: "https://sqraft.design", apiOrigin: "https://sqraft.design" });
+    // 生产 API 与官网同源（接口路径 /api/front/…）：防止以后再漂移出独立子域
+    expect(origins.apiOrigin).toBe(origins.appOrigin);
   });
 });

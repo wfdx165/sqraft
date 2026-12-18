@@ -1,7 +1,7 @@
 /**
  * 账号 / 更新用到的两个站点地址（可按开发环境覆盖）。
  *
- * 生产：`https://sqraft.design` / `https://api.sqraft.design`
+ * 生产：`https://sqraft.design`（网页与接口同源，没有独立的 api 子域）
  * 开发：`http://localhost:5173` / `http://127.0.0.1:8080`
  *
  * 打包版忽略环境变量：避免本机用 `SQRAFT_API_ORIGIN` 把登录 / 更新接口指向假服务。
@@ -19,7 +19,7 @@ export function resolveOrigins(input: {
   env: Record<string, string | undefined>;
 }): Origins {
   if (input.isPackaged) {
-    return { appOrigin: "https://sqraft.design", apiOrigin: "https://api.sqraft.design" };
+    return { appOrigin: "https://sqraft.design", apiOrigin: "https://sqraft.design" };
   }
   return {
     appOrigin: input.env.SQRAFT_APP_ORIGIN ?? "http://localhost:5173",

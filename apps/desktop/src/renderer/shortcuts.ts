@@ -9,7 +9,7 @@
 import { reactive, ref } from "vue";
 import { logInfo, logWarn } from "./log";
 import { t } from "./i18n";
-import { ui } from "./store";
+import { exportMatrixUi, exportPptxUi, ui } from "./store";
 import { formatBinding as sharedFormatBinding } from "../shared/binding";
 import { COMMANDS, type CommandGroup, type CommandId } from "../shared/commands";
 import { paletteUi, togglePalette } from "./palette";
@@ -280,6 +280,9 @@ export function installShortcuts(): () => void {
     if (!binding) return;
     // 演示模式：除"演示"入口本身（用于退出）外全部让位
     if (ui.presenter && binding !== keyOf("view.present")) return;
+
+    // 导出对话框是模态：⌘/ 等所有快捷键都让位（由对话框自己处理 Esc / 保存框）
+    if (exportMatrixUi.open || exportPptxUi.open) return;
 
     // ⌘/ 是固定入口：设置停在「快捷键」时再按一次关闭，否则跳到该分类
     if (binding === PANEL_BINDING) {

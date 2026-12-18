@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch, watchEffect, computed } from "vue";
+import { onBeforeUnmount, onMounted, watch, watchEffect, computed } from "vue";
 import TopBar from "./components/TopBar.vue";
 import AccountGate from "./components/AccountGate.vue";
 import AccountBanner from "./components/AccountBanner.vue";
@@ -17,12 +17,13 @@ import UpdateBanner from "./components/UpdateBanner.vue";
 import AboutPanel from "./components/AboutPanel.vue";
 import SettingsHost from "./components/SettingsHost.vue";
 import ExportMatrixDialog from "./components/ExportMatrixDialog.vue";
+import PptxExportDialog from "./components/PptxExportDialog.vue";
 import Presenter from "./components/Presenter.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import Toast from "./components/Toast.vue";
 import TokenPicker from "./components/TokenPicker.vue";
 import ShortcutsOverlay from "./components/ShortcutsOverlay.vue";
-import { docStore, exportMatrixUi, hooks, ui } from "./store";
+import { docStore, exportMatrixUi, exportPptxUi, hooks, ui } from "./store";
 import { accountGate, accountLocked, accountReadOnly, accountSignedIn, accountUi, installAccount, installAccountTransitions } from "./account";
 import type { AccountEndReason } from "../shared/ipc";
 import { showToast } from "./toast";
@@ -41,6 +42,8 @@ import {
   syncTitle,
 } from "./file-session";
 import { installMcpHost } from "./mcp-host";
+import { loadAgentCursorPref } from "./agent-cursor-pref";
+import { aboutUi } from "./canvas-cover";
 import { installMcpClientsSync } from "./mcp-clients";
 import { paletteUi, togglePalette } from "./palette";
 import { openExample } from "./examples";
@@ -70,7 +73,6 @@ function exportSelection(kind: "png" | "svg", scale: number): void {
 const MENU_ACTIONS: ActionId[] = [
   "file.new",
   "file.open",
-  "file.insertImage",
   "file.save",
   "file.saveAs",
   "file.exportPng1",
@@ -78,6 +80,7 @@ const MENU_ACTIONS: ActionId[] = [
   "file.exportPng4",
   "file.exportSvg",
   "file.exportMatrix",
+  "file.exportPptx",
   "file.closeDoc",
   "file.reopenTab",
   "edit.copy",
@@ -98,7 +101,6 @@ const MENU_ACTIONS: ActionId[] = [
   "view.present",
 ];
 
-const aboutOpen = ref(false);
 const platform = window.sqraft.platform;
 
 /* ---------- 面板宽度与折叠 ---------- */
@@ -164,7 +166,7 @@ watch(locale, () => {
 watch(
   () => settingsUi.open,
   (open) => {
-    if (open) aboutOpen.value = false;
+    if (open) aboutUi.open = false;
   },
 );
 
@@ -187,11 +189,14 @@ onMounted(() => {
   uninstall = installShortcuts();
   installFileSession();
   installMcpHost();
+  void loadAgentCursorPref();
   uninstallClientsSync = installMcpClientsSync();
   uninstallAccount = installAccount();
   uninstallAccountTransitions = installAccountTransitions(handleAccountEnd);
   installUpdates();
   uninstallMenu = window.sqraft.menu.onCommand((action) => {
+    // 导出对话框是模态：打开期间不让菜单动作切文档 / 改稿
+    if (exportMatrixUi.open || exportPptxUi.open) return;
     if (action === "app.mcpSetup") {
       openSettings("mcp");
       return;
@@ -201,7 +206,7 @@ onMounted(() => {
       return;
     }
     if (action === "app.about") {
-      aboutOpen.value = true;
+      aboutUi.open = true;
       return;
     }
     if (action === "app.settings") {
@@ -210,7 +215,7 @@ onMounted(() => {
     }
     if (action === "app.checkUpdates") {
       // 菜单入口 = 手动检查：结果落在关于面板里（失败原因同时 toast 一次）
-      aboutOpen.value = true;
+      aboutUi.open = true;
       void checkForUpdates(true);
       return;
     }
@@ -248,6 +253,17 @@ onMounted(() => {
         return;
       }
       exportMatrixUi.open = true;
+    },
+    "file.exportPptx": () => {
+      if (!accountSignedIn.value) {
+        showToast(t("account.toast.loginRequired"));
+        return;
+      }
+      if (accountReadOnly.value) {
+        showToast(t("account.toast.readOnly"));
+        return;
+      }
+      exportPptxUi.open = true;
     },
     "view.present": () => togglePresenter(),
     "view.panels": () => {
@@ -306,7 +322,7 @@ watchEffect(() => {
   <div class="app" :data-platform="platform" :style="appStyle">
     <AccountGate v-if="accountGate" />
     <template v-else>
-    <TopBar @about="aboutOpen = true" />
+    <TopBar @about="aboutUi.open = true" />
     <div class="workspace">
       <template v-if="ui.docOpen">
         <CanvasView />
@@ -354,8 +370,9 @@ watchEffect(() => {
     </template>
 
     <CommandPalette v-if="paletteUi.open" />
-    <AboutPanel v-if="aboutOpen" @close="aboutOpen = false" />
+    <AboutPanel v-if="aboutUi.open" @close="aboutUi.open = false" />
     <ExportMatrixDialog v-if="exportMatrixUi.open" @close="exportMatrixUi.open = false" />
+    <PptxExportDialog v-if="exportPptxUi.open" @close="exportPptxUi.open = false" />
     <SettingsHost v-if="settingsUi.open" />
     <Toast />
     <TokenPicker />

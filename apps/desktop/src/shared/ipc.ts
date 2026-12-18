@@ -468,8 +468,8 @@ export interface SqraftApi {
     openPath(path: string): Promise<OpenFileResult>;
     save(request: SaveFileRequest): Promise<SaveFileResult>;
     saveAs(request: SaveAsRequest): Promise<SaveAsResult>;
-    /** 导出 PNG / SVG：弹系统保存框并落盘（bytes 是原始字节） */
-    exportFile(request: { suggestedName: string; bytes: Uint8Array; format: "png" | "svg" }): Promise<SaveAsResult>;
+    /** 导出 PNG / SVG / PPTX：弹系统保存框并落盘（bytes 是原始字节） */
+    exportFile(request: { suggestedName: string; bytes: Uint8Array; format: "png" | "svg" | "pptx" }): Promise<SaveAsResult>;
     /** 多倍率导出：选一次目录，把一组文件写进去（同名覆盖） */
     exportMatrix(request: ExportMatrixRequest): Promise<ExportMatrixResult>;
     /** 读取上次的多倍率导出设置（对话框默认值） */
@@ -582,6 +582,10 @@ export interface SqraftApi {
     gradientPresets(): Promise<GradientValue[]>;
     /** 覆写用户预设，返回夹取后的结果（超出上限的部分被丢弃） */
     setGradientPresets(presets: GradientValue[]): Promise<GradientValue[]>;
+    /** Agent 光标（MCP 调用时的画布动画）开关；缺省开启 */
+    agentCursor(): Promise<boolean>;
+    /** 切换 Agent 光标开关，返回落盘后的值 */
+    setAgentCursor(enabled: boolean): Promise<boolean>;
   };
   app: {
     info(): Promise<AppInfo>;
@@ -645,6 +649,8 @@ export const CHANNELS = {
   fileExportSettings: "file:export-settings",
   prefsGradientPresets: "prefs:gradient-presets",
   prefsSetGradientPresets: "prefs:set-gradient-presets",
+  prefsAgentCursor: "prefs:agent-cursor",
+  prefsSetAgentCursor: "prefs:set-agent-cursor",
   fileOpenPath: "file:open-path",
   fileStat: "file:stat",
   fileOpenRequest: "file:open-request",

@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { mcpSetup } from "../mcp-setup";
 import { MCP_CLIENT_LABELS, MCP_CLIENT_ORDER, mcpClients, mcpClientsUi } from "../mcp-clients";
 import { mcpUi } from "../mcp-host";
+import { agentCursorPref, setAgentCursorEnabled } from "../agent-cursor-pref";
 import { t } from "../i18n";
 import PromptList from "./PromptList.vue";
 import type { McpClientState } from "../../shared/ipc";
@@ -19,6 +20,7 @@ const info = mcpSetup.info;
 const snapshot = computed(() => mcpClientsUi.snapshot);
 const message = ref("");
 const saving = ref(false);
+const cursorSaving = ref(false);
 const portInput = ref("");
 const manualOpen = ref(false);
 const copied = ref<string | null>(null);
@@ -146,6 +148,20 @@ async function applyPort(): Promise<void> {
   }
 }
 
+/** Agent 光标开关：写回 preferences.mcp，成功后才更新界面 */
+async function toggleAgentCursor(): Promise<void> {
+  if (cursorSaving.value) return;
+  cursorSaving.value = true;
+  message.value = "";
+  try {
+    await setAgentCursorEnabled(!agentCursorPref.enabled);
+  } catch (error) {
+    message.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    cursorSaving.value = false;
+  }
+}
+
 async function attach(id: McpClientId): Promise<void> {
   const result = await mcpClients.attach(id);
   message.value = result?.ok ? "" : (result?.issue?.message ?? mcpClientsUi.error);
@@ -230,6 +246,16 @@ onBeforeUnmount(() => {
         <p class="hint">
           {{ t("mcp.portHint") }}
         </p>
+      </section>
+
+      <section class="cursor-setting">
+        <div class="label">
+          <span>{{ t("mcp.agentCursor") }}</span>
+          <button class="action" :disabled="cursorSaving" @click="toggleAgentCursor">
+            {{ agentCursorPref.enabled ? t("mcp.agentCursorOn") : t("mcp.agentCursorOff") }}
+          </button>
+        </div>
+        <p class="hint">{{ t("mcp.agentCursorHint") }}</p>
       </section>
 
       <section class="clients">
@@ -438,6 +464,10 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.cursor-setting .action {
+  flex: none;
 }
 
 .client {

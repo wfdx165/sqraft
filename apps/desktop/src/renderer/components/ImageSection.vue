@@ -97,7 +97,7 @@ async function onPicked(event: Event): Promise<void> {
     message.value = asset.reason;
     return;
   }
-  applyImage(asset, true);
+  applyImage({ assetId: asset.id, width: asset.width, height: asset.height }, true);
 }
 
 /** 换成远程链接：尺寸未知（0），抓取由渲染层按需触发；裁切重置为整图。 */

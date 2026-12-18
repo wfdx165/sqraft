@@ -1,7 +1,7 @@
 import { PassThrough, Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 // client.ts 在模块加载时 import electron；测试全部走注入的 transport，不碰真实 net。
-vi.mock("electron", () => ({ net: {}, app: {} }));
+vi.mock("electron", () => ({ net: {}, app: {}, session: { fromPartition: vi.fn(() => ({})) } }));
 
 import {
   requestBytes,
@@ -197,5 +197,47 @@ describe("POST 表单", () => {
     await requestBytes("https://api.example/x", { method: "POST", body: "a=1" }, transport);
     expect(seen.options?.method).toBe("POST");
     expect(seen.options?.body).toBe("a=1");
+  });
+});
+
+describe("POST 表单", () => {
+  it("method 与 body 原样透传给 transport", async () => {
+    const seen: { options?: RequestOptions } = {};
+    const transport: Transport = async (url, options) => {
+      seen.options = options;
+      return { kind: "response", result: response(url.toString()) };
+    };
+    await requestBytes("https://api.example/x", { method: "POST", body: "a=1" }, transport);
+    expect(seen.options?.method).toBe("POST");
+    expect(seen.options?.body).toBe("a=1");
+  });
+});
+
+describe("无缓存请求头", () => {
+  it("默认每跳带 cache-control: no-store，跨源重定向后仍保留", async () => {
+    const seen: Array<Record<string, string> | undefined> = [];
+    let hop = 0;
+    const transport: Transport = async (url, options) => {
+      seen.push(options.headers ? { ...options.headers } : undefined);
+      hop += 1;
+      if (hop === 1) return redirect("https://b.example/2");
+      return { kind: "response", result: response(url.toString()) };
+    };
+    await requestStream("https://a.example/1", { headers: { Authorization: "Bearer x" } }, transport);
+    expect(seen[0]?.["cache-control"]).toBe("no-store");
+    expect(seen[1]?.["cache-control"]).toBe("no-store");
+    expect(seen[1]?.Authorization).toBeUndefined();
+  });
+
+  it("调用方显式 cache-control 优先，且不会重复补一条", async () => {
+    const seen: Array<Record<string, string> | undefined> = [];
+    const transport: Transport = async (url, options) => {
+      seen.push(options.headers ? { ...options.headers } : undefined);
+      return { kind: "response", result: response(url.toString()) };
+    };
+    await requestStream("https://a.example/1", { headers: { "Cache-Control": "max-age=0" } }, transport);
+    const keys = Object.keys(seen[0] ?? {}).filter((key) => key.toLowerCase() === "cache-control");
+    expect(keys).toEqual(["Cache-Control"]);
+    expect(seen[0]?.["Cache-Control"]).toBe("max-age=0");
   });
 });

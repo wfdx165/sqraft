@@ -35,6 +35,11 @@ describe("导出 PNG 的文件名", () => {
     expect(exportFileName("未命名", "矩形", "zip")).toBe("未命名-矩形.zip");
     expect(exportFileName("电商改版.sqraft", "", "zip")).toBe("电商改版.zip");
   });
+
+  it("PPTX 只带文档名，不带对象名", () => {
+    expect(exportFileName("未命名", "", "pptx")).toBe("未命名.pptx");
+    expect(exportFileName("电商改版.sqraft", "", "pptx")).toBe("电商改版.pptx");
+  });
 });
 
 describe("多倍率导出的对象名", () => {

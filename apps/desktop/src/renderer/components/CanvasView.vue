@@ -114,6 +114,18 @@ import { drawPulse, drawSelectionOverlay } from "../canvas/selection-overlay";
 import { drawGradientHandles } from "../canvas/gradient-handles";
 import { createGradientGesture } from "../canvas/gradient-gesture";
 import { agentActivity, agentFxActive, drawAgentOverlay } from "../canvas/agent-activity";
+import {
+  agentCursorRate,
+  beginAgentCursor,
+  cameraPlanFor,
+  drawAgentCursor,
+  rectFullyVisible,
+  resetAgentCursor,
+  tickAgentCursor,
+  type AgentCursorCue,
+} from "../canvas/agent-cursor";
+import { agentCursorPlayable } from "../agent-cursor-pref";
+import { canvasCovered } from "../canvas-cover";
 import { useTextEditing } from "../canvas/text-editing";
 import { drawGrid } from "../canvas/grid";
 import { FLY_MS, PULSE_MS, createViewportNav } from "../canvas/viewport-nav";
@@ -642,6 +654,9 @@ function draw() {
     mode: ui.mode,
   });
 
+  // Agent 光标：画在最上层（仍在画布视口内），只在窗口里可见，不进截图 / 导出
+  drawAgentCursor(ctx, vp);
+
   if (DEV_HUD) {
     const total = performance.now() - frameStarted;
     devHud.value = `${total.toFixed(1)}ms · 离屏 ${backend.stats.layers} (${backend.stats.layerMs.toFixed(1)}ms) · 缓存 ${backend.stats.cacheHits} · 拉伸 ${backend.stats.staleHits}`;
@@ -652,6 +667,8 @@ let lastTick = performance.now();
 /** 呼吸描边不需要 60fps：限到 30fps，长调用时别为了一点呼吸把整层文档重绘满帧 */
 const AGENT_FX_FPS = 30;
 let lastAgentPaint = 0;
+/** Agent 光标：飞行与落地手势跑 60fps，停留 / 淡出降到 30fps */
+let lastCursorPaint = 0;
 
 function loop() {
   const now = performance.now();
@@ -678,8 +695,14 @@ function loop() {
   }
   const pulse = viewportNav.nav.pulse;
   const agentFrame = agentFxActive(now, vp) && now - lastAgentPaint >= 1000 / AGENT_FX_FPS;
-  if (dirty || (pulse && now - pulse.start < PULSE_MS) || agentFrame) {
+  const cursorRate = agentCursorRate(now);
+  // 结束帧 rate 已经是 0：强制再画一次，清掉上一帧残留的光标 / 名牌
+  if (tickAgentCursor(now, vp)) dirty = true;
+  const cursorFrame =
+    cursorRate > 0 && now - lastCursorPaint >= 1000 / (cursorRate === 2 ? 60 : AGENT_FX_FPS);
+  if (dirty || (pulse && now - pulse.start < PULSE_MS) || agentFrame || cursorFrame) {
     if (agentFrame) lastAgentPaint = now;
+    if (cursorFrame) lastCursorPaint = now;
     dirty = false;
     draw();
   }
@@ -1326,9 +1349,50 @@ function toggleCrop(nodeId: NodeId | null): void {
 }
 
 
+/** 用户最近一次在画布上操作（按下 / 拖动 / 滚轮）。1 秒冷却内算"手还在动" */
+const USER_GESTURE_COOLDOWN_MS = 1000;
+let lastCanvasGestureAt = 0;
+
+function noteUserGesture(): void {
+  lastCanvasGestureAt = performance.now();
+}
+
+function isUserGesturing(now: number): boolean {
+  if (drag || marquee || pen.draft || pen.pathEdit || ui.cropNodeId || textEdit.value) return true;
+  return now - lastCanvasGestureAt < USER_GESTURE_COOLDOWN_MS;
+}
+
+/**
+ * 播一次 Agent 光标：关掉 / 减弱动效 / 窗口最小化或不可见 / 被模态盖住 / 画布不可见时静默不播
+ * （不抢焦点、不积压；失焦但窗口仍可见时照常播，方便 agent 在终端 / IDE 里跑时观看）。
+ * 镜头跟随只在目标不完整可见时平移（保持缩放）；用户正操作时跳过镜头，屏幕外目标这次也不飞。
+ */
+function playAgentCursorCue(cue: AgentCursorCue): void {
+  if (!agentCursorPlayable()) return;
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+  if (canvasCovered()) return;
+  const now = performance.now();
+  if (cue.mode === "pulse" || !cue.target) {
+    beginAgentCursor({ mode: "pulse", label: cue.label }, vp, now);
+    markDirty();
+    return;
+  }
+  const { rect, point } = cue.target;
+  if (isUserGesturing(now)) {
+    // 手还在动：不抢镜头；目标本来就在视口里才照常飞过去
+    if (!rectFullyVisible(rect, vp)) return;
+  } else {
+    const plan = cameraPlanFor(rect, vp);
+    if (plan) viewportNav.flyTo(plan.x, plan.y, plan.zoom);
+  }
+  beginAgentCursor({ mode: cue.mode, target: { point, rect }, label: cue.label }, vp, now);
+  markDirty();
+}
+
 function onPointerDown(e: PointerEvent) {
   // 右键完全交给 contextmenu 处理，不触发选区变更、框选或拖拽
   if (e.button === 2) return;
+  noteUserGesture();
   // 切页后同一次双击的第二下：位置不变但视口已经变了，旧坐标失效，直接吞掉
   const downRect = canvasRef.value?.getBoundingClientRect();
   if (downRect && swallowRepeatClick(e.clientX - downRect.left, e.clientY - downRect.top)) return;
@@ -1750,6 +1814,7 @@ function updateMoveDrag() {
 }
 
 function onPointerMove(e: PointerEvent) {
+  if (e.buttons !== 0 || marquee || drag) noteUserGesture();
   const pointerRect = canvasRef.value?.getBoundingClientRect();
   if (pointerRect) lastPointer = { x: e.clientX - pointerRect.left, y: e.clientY - pointerRect.top };
   if (marquee) {
@@ -2355,6 +2420,7 @@ function onWheel(e: WheelEvent) {
   e.preventDefault();
   const { dx, dy } = wheelPixels(e);
   if (!dx && !dy) return;
+  noteUserGesture();
   if (e.metaKey || e.ctrlKey) {
     const rect = canvasRef.value!.getBoundingClientRect();
     zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-dy * 0.0025));
@@ -2655,6 +2721,7 @@ onMounted(() => {
     if (bounds) focusBounds(bounds, 160);
     markDirty();
   };
+  hooks.playAgentCursor = playAgentCursorCue;
   hooks.requestRedraw = bumpRenderEpoch;
   // 图片解码完只重绘：缓存层自己记得哪些内容画的时候图还没好（ADR-0033）
   hooks.requestRepaint = markDirty;
@@ -2755,6 +2822,8 @@ onBeforeUnmount(() => {
   hooks.getViewport = () => null;
   hooks.fitActivePage = () => {};
   hooks.getScreenshot = async () => "";
+  hooks.playAgentCursor = () => {};
+  resetAgentCursor();
   document.fonts.removeEventListener("loadingdone", bumpRenderEpoch);
   if (settleTimer) clearTimeout(settleTimer);
   backend?.clearEffectCache();
