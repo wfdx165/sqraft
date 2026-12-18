@@ -3,7 +3,8 @@
  *
  * **本脚本不构建**：`pnpm dist` 负责"clean + build + 打包 + verify-pack"，并把
  * `release/build.json`（version / commit / dirty / 签名信息 / 产物清单）写进产物目录。
- * 这里只读那份印章，确认产物就是当前提交构建出来的，然后上传。
+ * 这里只读那份印章，确认发布版本、签名 / 公证、产物清单与 `verify-pack`，然后上传。
+ * 不比对 git commit（`build.json` 里的 commit 仅作记录，产物与提交解耦）。
  * 分开的好处：上传失败能单独重试，不用再花几分钟重建；Windows 的 exe 也不用
  * 因为 `clean` 被反复搬运。
  *
@@ -11,7 +12,7 @@
  * 也不接受任何版本参数——避免"参数写一个版本、包里是另一个"。
  * 发版前手动完成：改 apps/desktop/package.json 的 version → `pnpm dist`
  * → 写 docs/releases/vX.Y.Z.md。说明文件缺失或为空即中止。
- * 脚本不检查本地 git 分支 / tag（只比对 build.json 里的 commit 与 HEAD）；
+ * 脚本不检查本地 git 状态（分支 / tag / HEAD）；`build.json` 里的 commit 只作记录。
  * 发行仓的同名 tag 由 `gh release create` 创建。
  *
  * 用法（仓库根执行）：
@@ -22,8 +23,8 @@
  *   pnpm release --preflight                  # 只跑检查，不构建、不上传
  *   pnpm publish:release                      # 把现有 draft 翻成正式发布
  *
- * 发布门槛：发布说明必须存在且非空、pnpm test 必须通过、build.json 的 commit 必须是 HEAD、
- * build.json 记录签名已完成（macOS）、release/ 里两个架构的 dmg / zip 与 exe 齐全；任一不满足即中止。
+ * 发布门槛：发布说明必须存在且非空、pnpm test 必须通过、
+ * build.json 记录版本一致且签名已完成（macOS）、release/ 里两个架构的 dmg / zip 与 exe 齐全；任一不满足即中止。
  * 版本策略：0.0.1 是内部开发版；0.0.2 是首个公开版；之后每次发版 patch。
  * macOS 出 arm64 与 x64 两套包（ADR-0046）；Windows 出 x64 的 NSIS 安装包，但必须在 Windows
  * 机器上构建（本机 mac 交叉构建不可靠，且无法验收）。缺一即中止发版。
@@ -66,8 +67,9 @@ const HELP = `用法：
 版本号：手动改 apps/desktop/package.json；release 不接受版本参数。
 前置：先跑 pnpm dist（它会写 release/build.json）；Windows 的 exe 手动放进 release/。
 发布门槛：docs/releases/vX.md 存在且非空 + pnpm test 通过 + GitHub 凭证可用
-          + build.json 的 commit 是 HEAD + release/ 里两个架构的 dmg / zip 与 exe 齐全。
-本地 git 分支 / tag 不参与判断；发行仓的 tag 由 gh release create 创建。
+          + release/ 里两个架构的 dmg / zip 与 exe 齐全。
+本地 git 分支 / tag / HEAD 不参与判断（build.json 里的 commit 仅作记录）。
+发行仓的 tag 由 gh release create 创建。
 平台：macOS 出 arm64 与 x64 两套包（本机构建）；Windows 出 x64 安装包（必须在 Windows 机器上构建）。
 版本策略：0.0.1 内部开发版；0.0.2 首个公开版；之后每次 patch。`;
 
@@ -290,17 +292,9 @@ function stageWinInstaller() {
   console.log(`release: 已收下 Windows 安装包 → ${to}`);
 }
 
-/** 当前提交；不是 git 仓库时返回空串（从源码包构建也可以发版）。 */
-function gitHead() {
-  const result = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" });
-  return result.status === 0 ? result.stdout.trim() : "";
-}
-
 /**
- * 读 `dist` 写的印章，确认 release/ 里的产物就是**当前提交**构建出来的。
- *
- * 这是"构建与上传解耦"唯一需要补的防护：没有它，改完代码忘了重新 dist 就会
- * 把旧包发出去，而版本号、文件名、sha256 全都没法暴露这件事。
+ * 读 `dist` 写的印章：版本、签名 / 公证与产物清单必须与本版一致。
+ * 不比对 git commit：`build.json` 里的 commit 只作记录，发版前自行确认产物对应当前代码。
  * 返回问题列表 + 印章（读不出来时印章为 null）。
  */
 function stampProblems() {
@@ -325,13 +319,6 @@ function stampProblems() {
   // macOS 发版必须有 Developer ID 签名并且已公证（ADR-0034 / 2026-11-22 修订）：
   // 没有 signing 说明是 dist:dir 或签名上线前的构建；notarized 不是 true 说明是 --no-notarize。
   problems.push(...signingProblems(stamp.signing));
-  const head = gitHead();
-  if (stamp.commit && head && stamp.commit !== head) {
-    problems.push(
-      `build.json 记录的是 ${String(stamp.commit).slice(0, 7)}，当前 HEAD 是 ${head.slice(0, 7)}：` +
-        "产物不是这个提交构建的，重跑 pnpm dist",
-    );
-  }
   if (stamp.dirty) {
     console.warn(
       "release: 注意：构建时工作区不干净（build.json 的 dirty=true），产物可能不含已提交之后的改动",

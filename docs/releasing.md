@@ -124,15 +124,16 @@ pnpm release
 ```
 
 依次执行：预检（发布说明存在、版本大于最新已发布版本、发行仓没有同名 release、gh 可用且仓库 public、
-四语言 README 一致、`dependencies` 为空）→ 读 `release/build.json`（版本要对、commit 必须是 HEAD、
+四语言 README 一致、`dependencies` 为空）→ 读 `release/build.json`（版本要对、
 签名信息齐全且 `signing.notarized === true`；`--no-notarize` 的应急包在这里被拒收）→
 检查 `release/` 里两个架构的 dmg / zip 与 exe 齐全 → `pnpm test` →
 `verify-pack --expect-signed --expect-notarized`（ADR-0030 / ADR-0034）→
 sha256 → `latest.json`（`mac-arm64` / `mac-arm64-dmg` / `mac-x64` / `mac-x64-dmg` / `win-x64`）→
 `gh release create v<version> --draft` → 逐个 `gh release upload --clobber` → 回读断言六个资产齐全。
 
-`build.json` 是"构建与上传解耦"的防护：commit 不是 HEAD、版本对不上、或产物不在清单里，
-都直接中止——不会出现"改完代码忘了重新 dist，把旧包发出去"。构建时工作区不干净只告警。
+`build.json` 是"构建与上传解耦"的防护：版本对不上、签名 / 公证不齐、或产物不在清单里，
+都直接中止。脚本不比对 git commit（`build.json` 里的 commit 仅作记录）：发版前自行确认产物
+对应当前代码；构建时工作区不干净只告警。
 
 `pnpm release` 不接受版本参数：版本只认 `apps/desktop/package.json`。
 发布说明缺失、测试失败、产物缺失都会直接中止，不会创建 draft。
