@@ -140,7 +140,6 @@ function openMoreMenu(e: MouseEvent): void {
     { label: t("tab.new"), hint: keyLabel("file.new"), disabled: !editable, run: () => void newDocument() },
     { label: t("menu.open"), hint: keyLabel("file.open"), run: () => void openDocument() },
     { label: t("menu.saveAs"), hint: keyLabel("file.saveAs"), disabled: !docEditable, separator: true, run: () => void saveDocumentAs("action") },
-    { label: t("menu.insertImage"), hint: keyLabel("file.insertImage"), disabled: !docEditable, run: () => runAction("file.insertImage") },
     { label: t("menu.exportMatrix"), hint: keyLabel("file.exportMatrix"), disabled: !docEditable, run: () => runAction("file.exportMatrix") },
   ];
   items.push(
@@ -148,6 +147,7 @@ function openMoreMenu(e: MouseEvent): void {
     { label: t("menu.exportPng2"), hint: keyLabel("file.exportPng2"), disabled: !docEditable, run: () => runAction("file.exportPng2") },
     { label: t("menu.exportPng4"), disabled: !docEditable, run: () => runAction("file.exportPng4") },
     { label: t("menu.exportSvg"), disabled: !docEditable, run: () => runAction("file.exportSvg") },
+    { label: t("menu.exportPptx"), disabled: !docEditable, run: () => runAction("file.exportPptx") },
   );
   items.push(
     { label: t("shortcuts.title"), hint: keyLabel("palette.open"), separator: true, run: () => openSettings("shortcuts") },

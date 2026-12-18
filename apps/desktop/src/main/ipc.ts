@@ -32,6 +32,8 @@ import {
   exportPreferences,
   gradientPresetPreferences,
   setGradientPresetPreferences,
+  agentCursorPreference,
+  setAgentCursorPreference,
   clearRecentFiles,
   flushPendingOpen,
   forgetRecentFile,
@@ -44,6 +46,7 @@ import {
 import { getLanguagePreference, getLocale, setMainLanguage, t } from "./i18n";
 import { isLanguagePreference } from "../shared/i18n";
 import { normalizeExportSettings } from "./preferences";
+import { performExportFile } from "./export-file";
 import { rebuildMenu } from "./menu";
 import { isLocked, isSignedIn } from "./account";
 
@@ -288,28 +291,35 @@ export function registerFileChannels(): void {
 
   ipcMain.handle(
     CHANNELS.fileExport,
-    async (event, request: { suggestedName: string; bytes: Uint8Array; format: "png" | "svg" }): Promise<SaveAsResult> => {
+    async (
+      event,
+      request: { suggestedName: string; bytes: Uint8Array; format: "png" | "svg" | "pptx" },
+    ): Promise<SaveAsResult> => {
       const window = windowOf(event.sender);
-      const format = request.format === "svg" ? "svg" : "png";
-      const options = {
-        defaultPath: request.suggestedName,
-        filters: [
-          format === "svg"
-            ? { name: t("fileFilter.svg"), extensions: ["svg"] }
-            : { name: t("fileFilter.png"), extensions: ["png"] },
-        ],
-      };
-      const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
-      if (result.canceled || !result.filePath) return { status: "canceled" };
-      try {
-        // 导出的是成品图，不参与"外部改动"检测，也不进最近文件
-        await writeFileAtomic(result.filePath, request.bytes);
-        logApp("info", "file/export ok", { path: result.filePath, bytes: request.bytes?.length ?? 0 });
-        return { status: "ok", path: result.filePath, name: basename(result.filePath), mtimeMs: 0 };
-      } catch (error) {
-        logApp("error", "file/export failed", { path: result.filePath, error: messageOf(error) });
-        return { status: "error", message: t("error.exportFile", { detail: messageOf(error) }) };
-      }
+      return performExportFile(request, {
+        pick: async (suggestedName, format) => {
+          const options = {
+            defaultPath: suggestedName,
+            filters: [
+              format === "svg"
+                ? { name: t("fileFilter.svg"), extensions: ["svg"] }
+                : format === "pptx"
+                  ? { name: t("fileFilter.pptx"), extensions: ["pptx"] }
+                  : { name: t("fileFilter.png"), extensions: ["png"] },
+            ],
+          };
+          const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+          return result.canceled || !result.filePath ? null : result.filePath;
+        },
+        write: async (path, bytes) => {
+          // 导出的是成品，不参与"外部改动"检测，也不进最近文件
+          await writeFileAtomic(path, bytes);
+        },
+        messageOf,
+        formatError: (detail) => t("error.exportFile", { detail }),
+        onOk: (path, bytes) => logApp("info", "file/export ok", { path, bytes }),
+        onError: (path, detail) => logApp("error", "file/export failed", { path, error: detail }),
+      });
     },
   );
 
@@ -318,6 +328,10 @@ export function registerFileChannels(): void {
   // 渐变预设：渲染层已验证过语义，这里只夹上限并写 preferences.json
   ipcMain.handle(CHANNELS.prefsGradientPresets, () => gradientPresetPreferences());
   ipcMain.handle(CHANNELS.prefsSetGradientPresets, (_event, list: unknown) => setGradientPresetPreferences(list));
+
+  // Agent 光标开关：写 preferences.mcp.agentCursor（缺省开启）
+  ipcMain.handle(CHANNELS.prefsAgentCursor, () => agentCursorPreference());
+  ipcMain.handle(CHANNELS.prefsSetAgentCursor, (_event, enabled: unknown) => setAgentCursorPreference(enabled === true));
 
   // 多倍率导出：渲染层已打成 zip，这里只选一次保存位置、一次原子写
   ipcMain.handle(

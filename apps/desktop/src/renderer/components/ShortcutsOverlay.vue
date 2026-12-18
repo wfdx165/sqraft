@@ -5,13 +5,12 @@
  * 上下文：演示中只列演示入口；`requires: "doc"` 的项在没有文档时隐藏；
  * `requires: "selection"` 的项在没有选区时隐藏。Esc 或点遮罩关闭。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
 import { ACTIONS, keyOf } from "../shortcuts";
+import { shortcutsSheetUi } from "../canvas-cover";
 import { settingsUi } from "../settings";
 import { ui } from "../store";
 import { t } from "../i18n";
-
-const open = ref(false);
 
 function available(requires: "always" | "doc" | "selection" | undefined): boolean {
   if (ui.presenter) return false;
@@ -33,9 +32,9 @@ const items = computed(() => {
 });
 
 function onKeyDown(e: KeyboardEvent): void {
-  if (open.value && e.key === "Escape") {
+  if (shortcutsSheetUi.open && e.key === "Escape") {
     e.preventDefault();
-    open.value = false;
+    shortcutsSheetUi.open = false;
     return;
   }
   if (e.key !== "?" || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -43,7 +42,7 @@ function onKeyDown(e: KeyboardEvent): void {
   const el = document.activeElement as HTMLElement | null;
   if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
   e.preventDefault();
-  open.value = true;
+  shortcutsSheetUi.open = true;
 }
 
 onMounted(() => window.addEventListener("keydown", onKeyDown));
@@ -51,7 +50,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeyDown));
 </script>
 
 <template>
-  <div v-if="open" class="mask" @pointerdown.self="open = false">
+  <div v-if="shortcutsSheetUi.open" class="mask" @pointerdown.self="shortcutsSheetUi.open = false">
     <section class="card glass">
       <header>
         <span class="title">{{ t("shortcuts.overlayTitle") }}</span>

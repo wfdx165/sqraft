@@ -23,6 +23,7 @@ import {
 } from "@sqraft/core";
 import { agentReport, clearAgentReport, setAgentReport, type AgentChange, type AgentDiagnostic } from "./agent-report";
 import { resetAgentActivity } from "./canvas/agent-activity";
+import { resetAgentCursor, type AgentCursorCue } from "./canvas/agent-cursor";
 import { panelsUi } from "./focus";
 import {
   activeSession,
@@ -392,6 +393,7 @@ export function activateTab(id: string): void {
   // 演示是窗口级：切标签绝不呈现后台标签的文档；agent 描边也不能画到新文档上
   ui.presenter = null;
   resetAgentActivity();
+  resetAgentCursor();
   docStore.rebind();
   setAgentReport(
     {
@@ -439,6 +441,9 @@ export function select(ids: NodeId[]): void {
 /** 多倍率导出对话框（纯 UI）。 */
 export const exportMatrixUi = reactive({ open: false });
 
+/** PPTX 导出对话框（纯 UI）。 */
+export const exportPptxUi = reactive({ open: false });
+
 /** 由 CanvasView 注入的实现（解耦组件引用）。 */
 export const hooks: {
   /**
@@ -485,6 +490,8 @@ export const hooks: {
   restoreViewport: (viewport: { x: number; y: number; zoom: number }) => void;
   /** 把视线带到 agent 刚改动的地方：必要时切页，再缩到改动包围盒（不改选区） */
   revealAgentActivity: () => void;
+  /** 播一次 Agent 光标动画（MCP 调用成功后由宿主调用；画布未挂载 / 不可见 / 关闭时静默忽略） */
+  playAgentCursor: (cue: AgentCursorCue) => void;
   /** 绘制结果变了但文档没变（字体 / 链接图 / 语言）：重绘，并让画布的渲染缓存整体失效 */
   requestRedraw: () => void;
   /**
@@ -513,6 +520,7 @@ export const hooks: {
   prepareTabSwitch: () => {},
   restoreViewport: () => {},
   revealAgentActivity: () => {},
+  playAgentCursor: () => {},
   requestRedraw: () => {},
   requestRepaint: () => {},
 };

@@ -178,6 +178,66 @@ describe("MCP 宿主只执行一次", () => {
     expect(agentActivity.rects).toHaveLength(1);
   });
 
+  it("写调用成功播写光标（有落点），失败不播", async () => {
+    const { installMcpHost } = await import("./mcp-host");
+    const { hooks } = await import("./store");
+    installMcpHost();
+    const handle = onlyListener();
+    const tabId = await openDoc();
+    const play = vi.fn();
+    hooks.playAgentCursor = play;
+
+    await handle({
+      id: 1,
+      name: "create_node",
+      args: { kind: "rect", tabId, x: 100, y: 80, width: 40, height: 30 },
+      clientLabel: "c1 claude-code/2.1",
+    });
+
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(play.mock.calls[0][0]).toMatchObject({ mode: "write", label: "claude-code/2.1" });
+    expect(play.mock.calls[0][0].target.point).toBeDefined();
+
+    // 失败的写调用不播
+    await handle({ id: 2, name: "update_node", args: { nodeId: "nope", name: "x", tabId } });
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("只读调用也播光标：有落点飞过去扫视，纯数据原地脉冲，失败不播", async () => {
+    const { installMcpHost } = await import("./mcp-host");
+    const { hooks } = await import("./store");
+    installMcpHost();
+    const handle = onlyListener();
+    const tabId = await openDoc();
+    const play = vi.fn();
+    hooks.playAgentCursor = play;
+
+    await handle({
+      id: 1,
+      name: "create_node",
+      args: { kind: "rect", tabId, name: "Card", x: 20, y: 30, width: 100, height: 60 },
+      clientLabel: "c1 codex/0.9",
+    });
+    play.mockClear();
+
+    await handle({ id: 2, name: "search_nodes", args: { name: "Card", tabId }, clientLabel: "c1 codex/0.9" });
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(play.mock.calls[0][0]).toMatchObject({ mode: "read", label: "codex/0.9" });
+    expect(play.mock.calls[0][0].target.point).toEqual({ x: 70, y: 60 });
+
+    await handle({ id: 3, name: "get_tokens", args: { tabId }, clientLabel: "c1 codex/0.9" });
+    expect(play).toHaveBeenCalledTimes(2);
+    expect(play.mock.calls[1][0]).toMatchObject({ mode: "pulse", label: "codex/0.9" });
+
+    await handle({ id: 4, name: "search_nodes", args: { name: "NoSuchNode", tabId }, clientLabel: "c1 codex/0.9" });
+    expect(play).toHaveBeenCalledTimes(3);
+    expect(play.mock.calls[2][0]).toMatchObject({ mode: "pulse", label: "codex/0.9" });
+
+    // 只读调用失败（缺 tabId）不播
+    await handle({ id: 5, name: "read_document", args: {}, clientLabel: "c1 codex/0.9" });
+    expect(play).toHaveBeenCalledTimes(3);
+  });
+
   it("Home 上文档类工具明确报错，且不隐式新建文档", async () => {
     const { installMcpHost } = await import("./mcp-host");
     const { createDocTab, docTabs } = await import("./sessions");

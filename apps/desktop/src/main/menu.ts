@@ -95,6 +95,7 @@ const READ_ONLY_BLOCKED: ReadonlySet<CommandId> = new Set([
   "file.exportPng4",
   "file.exportSvg",
   "file.exportMatrix",
+  "file.exportPptx",
   "edit.undo",
   "edit.redo",
   "edit.cut",
@@ -278,7 +279,6 @@ export function buildTemplate(
     submenu: [
       actionItem("file.new", mac),
       actionItem("file.open", mac),
-      actionItem("file.insertImage", mac),
       actionItem("file.save", mac),
       actionItem("file.saveAs", mac),
       {
@@ -295,6 +295,7 @@ export function buildTemplate(
           actionItem("file.exportPng4", mac),
           actionItem("file.exportSvg", mac),
           actionItem("file.exportMatrix", mac),
+          actionItem("file.exportPptx", mac),
         ],
       },
       { type: "separator" },

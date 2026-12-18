@@ -14,6 +14,7 @@ import type { Readable } from "node:stream";
 import { t } from "../i18n";
 import { isAcceptableRedirect } from "./config";
 import { proxyCredentialsFor } from "./credentials";
+import { netSession } from "./http-session";
 
 /** 每一跳都必须满足的规则（更新器的域名白名单就在这一层）。 */
 export type HopPolicy = (url: URL) => boolean;
@@ -83,6 +84,7 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
       url: url.toString(),
       method: options.method ?? "GET",
       redirect: "manual",
+      session: netSession(),
     });
     for (const [key, value] of Object.entries(options.headers ?? {})) request.setHeader(key, value);
     // 不要手动补 Content-Length：Electron 37 收到手动设置的长度会直接以
@@ -188,11 +190,6 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
   });
 }
 
-/**
- * 发请求并跟随重定向：每一跳都过 `policy`，最多 `maxRedirects` 跳。
- * 返回的是**最终响应**，响应体留给调用方（下载要边收边算哈希）。
- * `transport` 只在测试里替换（默认走 Electron `net`）。
- */
 const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);
 
 function stripSensitiveHeaders(options: RequestOptions): RequestOptions {
@@ -203,6 +200,19 @@ function stripSensitiveHeaders(options: RequestOptions): RequestOptions {
   return { ...options, headers };
 }
 
+/** 默认禁止任何中间缓存复用响应；调用方显式给出的 cache-control 优先（大小写不敏感）。 */
+function withNoStoreHeader(options: RequestOptions): RequestOptions {
+  const headers = { ...(options.headers ?? {}) };
+  const hasCacheControl = Object.keys(headers).some((key) => key.toLowerCase() === "cache-control");
+  if (!hasCacheControl) headers["cache-control"] = "no-store";
+  return { ...options, headers };
+}
+
+/**
+ * 发请求并跟随重定向：每一跳都过 `policy`，最多 `maxRedirects` 跳。
+ * 返回的是**最终响应**，响应体留给调用方（下载要边收边算哈希）。
+ * `transport` 只在测试里替换（默认走 Electron `net`）。
+ */
 export async function requestStream(
   rawUrl: string,
   options: RequestOptions = {},
@@ -216,7 +226,7 @@ export async function requestStream(
   } catch {
     throw new Error(t("network.invalidUrl"));
   }
-  let hopOptions = options;
+  let hopOptions = withNoStoreHeader(options);
   let hopStartedAt = current.origin;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {

@@ -106,6 +106,27 @@ export function outermostNodes(ids: Iterable<NodeId>, nodes: Record<NodeId, DocN
   return result;
 }
 
+/**
+ * 只保留“最内层”的改动节点：祖先也在改动集合里的节点跳过。
+ *
+ * Agent 光标的回退落点用它：更新布局容器里的子节点时，布局求解会把祖先容器的几何
+ * 写回、连带进入改动集合；取最外层会把光标带到整屏中心，取最内层才落在真正改的节点上。
+ */
+export function innermostNodes(ids: Iterable<NodeId>, nodes: Record<NodeId, DocNode>): NodeId[] {
+  const changed = new Set<NodeId>();
+  for (const id of ids) if (nodes[id]) changed.add(id);
+
+  const covered = new Set<NodeId>();
+  for (const id of changed) {
+    let parent = nodes[id]?.parentId ?? null;
+    while (parent) {
+      if (changed.has(parent)) covered.add(parent);
+      parent = nodes[parent]?.parentId ?? null;
+    }
+  }
+  return [...changed].filter((id) => !covered.has(id));
+}
+
 /** 节点所属的页面（自己就是页面时返回自己）；不在任何页面下（如根级主组件）返回 null。 */
 export function pageOf(nodes: Record<NodeId, DocNode>, id: NodeId): NodeId | null {
   let cursor: NodeId | null = id;
