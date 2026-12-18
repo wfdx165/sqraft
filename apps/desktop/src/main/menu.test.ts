@@ -362,6 +362,40 @@ describe("菜单按会话状态置灰", () => {
     ]) {
       expect(itemAt(label)?.enabled, label).toBe(false);
     }
+    for (const label of ["打开…", "打开最近", "复制", "全选", "关闭文档", "演示"]) {
+      expect(itemAt(label)?.enabled, label).not.toBe(false);
+    }
+  });
+
+  it("锁定时所有操作项置灰", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: true });
+    for (const label of ["新建", "打开…", "打开最近", "保存", "撤销", "复制", "粘贴", "导出为"]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+  });
+
+  it("未登录时文件 / 编辑动作置灰，最近打开不可用", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: false, readOnly: false, locked: false });
+    for (const label of ["新建", "打开…", "保存", "另存为…", "撤销", "重做", "导出为"]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+    expect(itemAt("打开最近")?.enabled).toBe(false);
+  });
+
+  it("只读时禁止编辑 / 保存 / 导出 / 剪切粘贴，打开与查看仍可用", () => {
+    setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: true, locked: false });
+    for (const label of [
+      "新建",
+      "保存",
+      "另存为…",
+      "导出为",
+      "撤销",
+      "重做",
+      "剪切",
+      "粘贴",
+    ]) {
+      expect(itemAt(label)?.enabled, label).toBe(false);
+    }
     const exportAs = itemAt("导出为");
     const children = Array.isArray(exportAs?.submenu) ? exportAs!.submenu : [];
     expect(children.every((item) => item.enabled === false)).toBe(true);

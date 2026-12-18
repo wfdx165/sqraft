@@ -200,6 +200,19 @@ describe("POST 表单", () => {
   });
 });
 
+describe("POST 表单", () => {
+  it("method 与 body 原样透传给 transport", async () => {
+    const seen: { options?: RequestOptions } = {};
+    const transport: Transport = async (url, options) => {
+      seen.options = options;
+      return { kind: "response", result: response(url.toString()) };
+    };
+    await requestBytes("https://api.example/x", { method: "POST", body: "a=1" }, transport);
+    expect(seen.options?.method).toBe("POST");
+    expect(seen.options?.body).toBe("a=1");
+  });
+});
+
 describe("无缓存请求头", () => {
   it("默认每跳带 cache-control: no-store，跨源重定向后仍保留", async () => {
     const seen: Array<Record<string, string> | undefined> = [];

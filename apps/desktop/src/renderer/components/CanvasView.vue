@@ -51,7 +51,7 @@ import {
   pathAnchorAt,
   removeDraftAnchor,
 } from "../canvas/pen";
-import { dispatch, docStore, exportMatrixUi, exportPptxUi, hooks, select, switchMode, ui } from "../store";
+import { dispatch, docStore, hooks, select, switchMode, ui } from "../store";
 import { accountCanEdit } from "../account";
 import { notifyEditBlocked } from "../edit-guard";
 import { closeContextMenu } from "../context-menu";

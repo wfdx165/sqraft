@@ -190,11 +190,6 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
   });
 }
 
-/**
- * 发请求并跟随重定向：每一跳都过 `policy`，最多 `maxRedirects` 跳。
- * 返回的是**最终响应**，响应体留给调用方（下载要边收边算哈希）。
- * `transport` 只在测试里替换（默认走 Electron `net`）。
- */
 const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);
 
 function stripSensitiveHeaders(options: RequestOptions): RequestOptions {
@@ -213,6 +208,11 @@ function withNoStoreHeader(options: RequestOptions): RequestOptions {
   return { ...options, headers };
 }
 
+/**
+ * 发请求并跟随重定向：每一跳都过 `policy`，最多 `maxRedirects` 跳。
+ * 返回的是**最终响应**，响应体留给调用方（下载要边收边算哈希）。
+ * `transport` 只在测试里替换（默认走 Electron `net`）。
+ */
 export async function requestStream(
   rawUrl: string,
   options: RequestOptions = {},
