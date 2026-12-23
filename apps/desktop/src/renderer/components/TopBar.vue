@@ -8,8 +8,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { closeTabById, fileState, newDocument, openDocument, reopenClosedTab, saveDocument, saveDocumentAs } from "../file-session";
 import { activateTab, ui } from "../store";
-import { togglePanels } from "../focus";
+import { togglePanel, togglePanels } from "../focus";
 import { docTabs, moveTab, sessionState, type TabSession } from "../sessions";
+import { conversationMap } from "../agent";
 import { keyLabel, registerShortcuts, runAction } from "../shortcuts";
 import { tabLabel } from "../tab-label";
 import { openContextMenu, type ContextMenuItem } from "../context-menu";
@@ -49,6 +50,12 @@ const darkTheme = computed(() => {
 });
 const themeTip = computed(() => (darkTheme.value ? "toolbar.themeToLight" : "toolbar.themeToDark"));
 const savedState = computed(() => (fileState.dirty ? t("tab.unsaved") : t("tab.saved")));
+const agentRunning = computed(() =>
+  docTabs().some((tab) => tab.kind === "doc" && conversationMap[tab.id]?.running === true),
+);
+function tabRunning(tab: TabSession): boolean {
+  return tab.kind === "doc" && conversationMap[tab.id]?.running === true;
+}
 const savedTip = computed(() => {
   const where = fileState.path ?? t("toolbar.notSaved");
   return fileState.dirty ? t("toolbar.unsavedWhere", { where }) : where;
@@ -130,6 +137,34 @@ function openPlusMenu(e: MouseEvent): void {
     { label: t("tab.new"), hint: keyLabel("file.new"), run: () => void newDocument() },
     { label: t("menu.open"), hint: keyLabel("file.open"), run: () => void openDocument() },
   ]);
+}
+
+function openPanelMenu(e: MouseEvent): void {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const anyOpen = ui.panels.left || ui.panels.right;
+  openContextMenu(
+    { x: rect.left, y: rect.bottom + 4 },
+    [
+      {
+        label: t("menu.panelsLeft"),
+        checked: ui.panels.left,
+        hint: keyLabel("view.panelsLeft"),
+        run: () => togglePanel("left"),
+      },
+      {
+        label: t("menu.panelsRight"),
+        checked: ui.panels.right,
+        hint: keyLabel("view.panelsRight"),
+        run: () => togglePanel("right"),
+      },
+      {
+        label: anyOpen ? t("menu.panelsAllCollapse") : t("menu.panelsAllExpand"),
+        hint: keyLabel("view.panels"),
+        separator: true,
+        run: () => togglePanels(),
+      },
+    ],
+  );
 }
 
 function openMoreMenu(e: MouseEvent): void {
@@ -242,6 +277,7 @@ onBeforeUnmount(() => {
       >
         <Icon name="pages" :size="11" class="tab-icon" />
         <span class="name" :title="tab.file.path ?? t('toolbar.notSaved')">{{ tabName(tab) }}</span>
+        <span v-if="tabRunning(tab)" class="dot run" :title="t('ai.input.runningHint')" />
         <span v-if="tab.file.externalChange" class="dot warn" />
         <span v-else-if="tab.file.dirty" class="dot" />
         <button class="x" v-tip="{ label: t('tab.close'), shortcut: keyLabel('file.closeDoc') }" @click.stop="closeTabById(tab.id)">
@@ -285,12 +321,25 @@ onBeforeUnmount(() => {
 
       <button
         class="icon panel-toggle"
-        :class="{ on: !ui.panels.open }"
+        :class="{ on: !ui.panels.left && !ui.panels.right }"
         :disabled="!ui.docOpen"
-        v-tip="{ label: t(ui.panels.open ? 'toolbar.hidePanels' : 'toolbar.showPanels'), shortcut: keyLabel('view.panels') }"
-        @click="togglePanels"
+        v-tip="{ label: t('toolbar.panels'), shortcut: keyLabel('view.panels') }"
+        @click="openPanelMenu"
       >
         <Icon name="panels" />
+      </button>
+      <button
+        class="icon agent-toggle"
+        :class="{ on: !ui.panels.agent, running: agentRunning }"
+        :disabled="!ui.docOpen"
+        v-tip="{
+          label: t(ui.panels.agent ? 'toolbar.hideAgent' : 'toolbar.showAgent'),
+          shortcut: keyLabel('view.agent'),
+        }"
+        @click="runAction('view.agent')"
+      >
+        <Icon name="sparkles" />
+        <span v-if="agentRunning" class="agent-run-dot" />
       </button>
       <button
         class="icon theme-toggle"
@@ -411,6 +460,11 @@ onBeforeUnmount(() => {
 
 .tab .dot.warn {
   background: var(--danger);
+}
+
+.tab .dot.run {
+  background: linear-gradient(135deg, #6366f1, #22d3ee);
+  animation: agentRunPulse 1.2s ease-in-out infinite;
 }
 
 .tab .x {
@@ -545,6 +599,34 @@ onBeforeUnmount(() => {
 .icon.on:hover:not(:disabled) {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.agent-toggle {
+  position: relative;
+}
+
+.agent-run-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface-strong);
+  animation: agentRunPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes agentRunPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 
 .dots {

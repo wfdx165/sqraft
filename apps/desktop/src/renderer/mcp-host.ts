@@ -288,6 +288,26 @@ function finishAgentCall(session: TabSession, ok: boolean, value?: string): void
  * `create_node` 因此落两个节点：两个不同的 id，返回给 agent 的那个被拿去建子节点，
  * 另一个就是没有子节点的副本。
  */
+export interface AgentToolOutcome {
+  ok: boolean;
+  value?: string;
+  error?: string;
+}
+
+type BuiltInRunner = (session: TabSession, name: string, args: Record<string, unknown>) => Promise<AgentToolOutcome>;
+
+let builtInRunner: BuiltInRunner | null = null;
+
+/** 内置 Agent 的工具入口：复用同一套执行器、只读拦截、单飞锁与画布反馈。 */
+export async function runBuiltInAgentTool(
+  session: TabSession,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<AgentToolOutcome> {
+  if (!builtInRunner) return { ok: false, error: "Sqraft Agent runtime is not ready." };
+  return builtInRunner(session, name, args);
+}
+
 interface McpHostHandle {
   off: () => void;
 }
@@ -603,11 +623,44 @@ export function installMcpHost(): void {
     }
   });
 
+  // 内置 Agent：与外部 MCP 共用单飞锁、执行器、活动标签与画布反馈；
+  // 后台标签也允许继续运行：工具固定作用于发起任务的标签（tabId 由宿主注入），不要求它仍是活动标签。
+  builtInRunner = async (session, name, rawArgs) => {
+    if (session.kind !== "doc") {
+      return { ok: false, error: noActiveDocument(docTabs().map(tabLabel)) };
+    }
+    if (name === "screenshot" && sessionState.activeId !== session.id) {
+      return { ok: false, error: AGENT_TEXT.backgroundScreenshot };
+    }
+    if (mcpUi.busy) return { ok: false, error: AGENT_TEXT.busy };
+    mcpUi.busy = true;
+    const mutates = MUTATING_TOOLS.has(name);
+    const needsTab = requiresTabId(name);
+    const args = needsTab ? { ...rawArgs, tabId: session.id } : rawArgs;
+    let ok = false;
+    let value: string | undefined;
+    try {
+      if (mutates) beginAgentCall(session, name, "Sqraft Agent", args);
+      value = await executorFor(session)(name, args);
+      ok = true;
+      if (!mutates && sessionState.activeId === session.id) {
+        hooks.playAgentCursor(readCursorCue(name, args, value, session.store.doc, "Sqraft Agent"));
+      }
+      return { ok: true, value };
+    } catch (error) {
+      return { ok: false, error: agentErrorText(error) };
+    } finally {
+      mcpUi.busy = false;
+      if (mutates) finishAgentCall(session, ok, value);
+    }
+  };
+
   const handle: McpHostHandle = {
     off: () => {
       offCall();
       offStatus();
       stopTabWatch();
+      builtInRunner = null;
       collecting?.off();
       collecting = null;
       deleteParent = null;

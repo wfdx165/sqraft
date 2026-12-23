@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
 .overlay {
   position: absolute;
   inset: 0;
-  z-index: 50;
+  z-index: 110;
   display: grid;
   place-items: center;
   background: var(--mask);

@@ -200,6 +200,7 @@ onBeforeUnmount(() => {
         @pointerenter="hover(index, $event)"
         @click="run(index)"
       >
+        <span v-if="item.checked !== undefined" class="check" aria-hidden="true">{{ item.checked ? "✓" : "" }}</span>
         <Icon v-if="item.icon" :name="item.icon" :size="12" class="item-icon" />
         <span class="label">{{ item.label }}</span>
         <span v-if="item.children?.length" class="arrow">›</span>
@@ -235,7 +236,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .context-menu {
   position: fixed;
-  z-index: 60;
+  z-index: 120;
   min-width: 196px;
   padding: 4px;
   border-radius: var(--radius-md);
@@ -283,6 +284,15 @@ onBeforeUnmount(() => {
 .item-icon {
   flex: none;
   color: currentColor;
+}
+
+.check {
+  flex: none;
+  width: 10px;
+  text-align: center;
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .label {

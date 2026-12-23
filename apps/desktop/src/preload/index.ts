@@ -26,6 +26,14 @@ import {
   type AccountActionResult,
   type AccountSnapshot,
   type AccountTransitionRequest,
+  type AiActionResult,
+  type AiChatRequest,
+  type AiChatResult,
+  type AiCustomProviderInput,
+  type AiDiscoverModelsInput,
+  type AiModelsResult,
+  type AiState,
+  type AiStreamEvent,
   type OpenFileResult,
   type OverwriteChoice,
   type RecentEntry,
@@ -124,6 +132,37 @@ const api: SqraftApi = {
     state: () => ipcRenderer.invoke(CHANNELS.networkState) as Promise<NetworkState>,
     set: (input: NetworkSaveInput) => ipcRenderer.invoke(CHANNELS.networkSet, input) as Promise<NetworkSaveResult>,
     test: () => ipcRenderer.invoke(CHANNELS.networkTest) as Promise<NetworkTestResult>,
+  },
+  ai: {
+    state: () => ipcRenderer.invoke(CHANNELS.aiState) as Promise<AiState>,
+    saveKey: (providerId: string, apiKey: string) =>
+      ipcRenderer.invoke(CHANNELS.aiSaveKey, providerId, apiKey) as Promise<AiActionResult>,
+    test: (providerId: string, apiKey?: string) =>
+      ipcRenderer.invoke(CHANNELS.aiTest, providerId, apiKey) as Promise<AiActionResult>,
+    clearKey: (providerId: string) =>
+      ipcRenderer.invoke(CHANNELS.aiClearKey, providerId) as Promise<AiActionResult>,
+    setProviderEnabled: (providerId: string, enabled: boolean) =>
+      ipcRenderer.invoke(CHANNELS.aiSetProviderEnabled, providerId, enabled) as Promise<AiActionResult>,
+    saveCustom: (input: AiCustomProviderInput) =>
+      ipcRenderer.invoke(CHANNELS.aiSaveCustom, input) as Promise<AiActionResult>,
+    deleteProvider: (providerId: string) =>
+      ipcRenderer.invoke(CHANNELS.aiDeleteProvider, providerId) as Promise<AiActionResult>,
+    fetchModels: (input: AiDiscoverModelsInput) =>
+      ipcRenderer.invoke(CHANNELS.aiFetchModels, input) as Promise<AiModelsResult>,
+    setModel: (model: string) => ipcRenderer.invoke(CHANNELS.aiSetModel, model) as Promise<AiState>,
+    dismissNotice: () => ipcRenderer.invoke(CHANNELS.aiDismissNotice) as Promise<AiState>,
+    chat: (request: AiChatRequest) => ipcRenderer.invoke(CHANNELS.aiChat, request) as Promise<AiChatResult>,
+    abort: (id: string) => ipcRenderer.send(CHANNELS.aiAbort, id),
+    onStream: (handler: (event: AiStreamEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, next: AiStreamEvent) => handler(next);
+      ipcRenderer.on(CHANNELS.aiStream, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.aiStream, listener);
+    },
+    onStateChanged: (handler: (state: AiState) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, next: AiState) => handler(next);
+      ipcRenderer.on(CHANNELS.aiStateChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.aiStateChanged, listener);
+    },
   },
   account: {
     state: () => ipcRenderer.invoke(CHANNELS.accountState) as Promise<AccountSnapshot>,

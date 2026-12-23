@@ -8,6 +8,7 @@ import { registerDocProtocol, registerDocSchemePrivileges } from "./doc-stream";
 import { registerImageCacheChannels } from "./image-cache";
 import { initProxy, registerNetworkChannels } from "./net/proxy";
 import { registerMcpChannels, shutdownMcp } from "./mcp";
+import { initAi, registerAiChannels, shutdownAi } from "./ai/service";
 import { acceptOpen, handleProtocolUrl, initAccount, registerAccountChannels, shutdownAccount } from "./account";
 import { logApp } from "./mcp/log";
 import { removeStaleCliLink } from "./mcp/setup";
@@ -247,11 +248,13 @@ app.whenReady().then(async () => {
   registerFileChannels();
   registerImageCacheChannels();
   registerNetworkChannels();
+  registerAiChannels();
   registerCloseChannels();
   registerMenuChannels();
   registerMcpChannels();
   registerAccountChannels();
   await initRecentFiles();
+  await initAi();
   // 代理必须在账号校验与更新器出网之前应用（ADR-0050）
   await initProxy();
   // 账号必须在建窗之前恢复：首帧就要知道是登录门、锁定页还是工作台
@@ -304,6 +307,7 @@ app.on("before-quit", () => {
   logApp("info", "before-quit");
   shutdownAccount();
   shutdownMcp();
+  shutdownAi();
 });
 
 app.on("window-all-closed", () => {

@@ -24,6 +24,12 @@ import Toast from "./components/Toast.vue";
 import TokenPicker from "./components/TokenPicker.vue";
 import ShortcutsOverlay from "./components/ShortcutsOverlay.vue";
 import { docStore, exportMatrixUi, exportPptxUi, hooks, ui } from "./store";
+import AgentPanel from "./components/AgentPanel.vue";
+import {
+  installAgent,
+  syncAgentSettings,
+  toggleAgentPanelAction,
+} from "./agent";
 import { accountGate, accountLocked, accountReadOnly, accountSignedIn, accountUi, installAccount, installAccountTransitions } from "./account";
 import type { AccountEndReason } from "../shared/ipc";
 import { showToast } from "./toast";
@@ -54,7 +60,14 @@ import { checkForUpdates, installUpdates } from "./update";
 import { locale, t } from "./i18n";
 import { togglePresenter } from "./presenter";
 import { menuStateOf } from "./menu-state";
-import { panelWidths, persistPanelWidths, setPanelWidth, togglePanels, type PanelSide } from "./focus";
+import {
+  panelWidths,
+  persistPanelWidths,
+  setPanelWidth,
+  togglePanel,
+  togglePanels,
+  type PanelSide,
+} from "./focus";
 
 /** 导出也受只读约束：PRD 明确只读时不可导出。 */
 function exportSelection(kind: "png" | "svg", scale: number): void {
@@ -97,6 +110,9 @@ const MENU_ACTIONS: ActionId[] = [
   "view.toggleSnap",
   "view.toggleGuides",
   "view.panels",
+  "view.panelsLeft",
+  "view.panelsRight",
+  "view.agent",
   "view.toggleTheme",
   "view.present",
 ];
@@ -104,12 +120,10 @@ const MENU_ACTIONS: ActionId[] = [
 const platform = window.sqraft.platform;
 
 /* ---------- 面板宽度与折叠 ---------- */
-/** 左右面板一起显隐：一个开关，没有单侧折叠。 */
-const panelsShown = computed(() => ui.panels.open);
 /** 工具竖条用的偏移：面板宽度 + 14px 边距；收起时为 0（竖条落到 12px） */
 const appStyle = computed(() => ({
-  "--left-w": `${panelsShown.value ? panelWidths.left + 14 : 0}px`,
-  "--right-w": `${panelsShown.value ? panelWidths.right + 14 : 0}px`,
+  "--left-w": `${ui.panels.left ? panelWidths.left + 14 : 0}px`,
+  "--right-w": `${ui.panels.right ? panelWidths.right + 14 : 0}px`,
 }));
 const leftHandleStyle = computed(() => ({ left: `${14 + panelWidths.left - 3}px` }));
 const rightHandleStyle = computed(() => ({ right: `${14 + panelWidths.right - 3}px` }));
@@ -176,6 +190,7 @@ let uninstallDoc = () => {};
 let uninstallClientsSync = () => {};
 let uninstallAccount = () => {};
 let uninstallAccountTransitions = () => {};
+let uninstallAgent = () => {};
 
 /** 主进程要切换账号状态：先保存 / 关闭文档；返回 false 表示用户取消。 */
 async function handleAccountEnd(_reason: AccountEndReason): Promise<boolean> {
@@ -189,6 +204,8 @@ onMounted(() => {
   uninstall = installShortcuts();
   installFileSession();
   installMcpHost();
+  uninstallAgent = installAgent();
+  void syncAgentSettings();
   void loadAgentCursorPref();
   uninstallClientsSync = installMcpClientsSync();
   uninstallAccount = installAccount();
@@ -270,6 +287,15 @@ onMounted(() => {
       // Home 上没有面板：按钮已禁用，键位也走同一道闸门
       if (ui.docOpen) togglePanels();
     },
+    "view.panelsLeft": () => {
+      if (ui.docOpen) togglePanel("left");
+    },
+    "view.panelsRight": () => {
+      if (ui.docOpen) togglePanel("right");
+    },
+    "view.agent": () => {
+      if (ui.docOpen) toggleAgentPanelAction();
+    },
     "view.toggleTheme": () => {
       if (!ui.docOpen) return;
       // 预览只在"与文档默认不同"时存在；切回默认就清掉，回到跟随文档
@@ -296,6 +322,7 @@ onBeforeUnmount(() => {
   uninstallClientsSync();
   uninstallAccount();
   uninstallAccountTransitions();
+  uninstallAgent();
 });
 
 /** 进入只读时：脏文档允许一次「保存并关闭」，之后可以只读打开。 */
@@ -327,7 +354,7 @@ watchEffect(() => {
       <template v-if="ui.docOpen">
         <CanvasView />
         <ToolRail />
-        <aside v-show="panelsShown" class="float left glass rise-in" :style="{ width: `${panelWidths.left}px`, animationDelay: '40ms' }">
+        <aside v-show="ui.panels.left" class="float left glass rise-in" :style="{ width: `${panelWidths.left}px`, animationDelay: '40ms' }">
           <div class="tabs">
             <button :class="{ on: ui.tab === 'pages' }" @click="ui.tab = 'pages'"><span>{{ t("panel.pages") }}</span></button>
             <button :class="{ on: ui.tab === 'components' }" @click="ui.tab = 'components'"><span>{{ t("panel.components") }}</span></button>
@@ -342,20 +369,21 @@ watchEffect(() => {
           </div>
         </aside>
         <div
-          v-show="panelsShown"
+          v-show="ui.panels.left"
           class="resizer"
           :style="leftHandleStyle"
           @pointerdown="startResize('left', $event)"
         />
-        <aside v-show="panelsShown" class="float right glass rise-in" :style="{ width: `${panelWidths.right}px`, animationDelay: '80ms' }">
+        <aside v-show="ui.panels.right" class="float right glass rise-in" :style="{ width: `${panelWidths.right}px`, animationDelay: '80ms' }">
           <InspectorPanel />
         </aside>
         <div
-          v-show="panelsShown"
+          v-show="ui.panels.right"
           class="resizer"
           :style="rightHandleStyle"
           @pointerdown="startResize('right', $event)"
         />
+        <AgentPanel v-show="ui.panels.agent && !ui.presenter" />
       </template>
       <WelcomeView v-else @open-mcp-setup="openSettings('mcp')" />
       <ConnectionStatus v-if="ui.docOpen" />

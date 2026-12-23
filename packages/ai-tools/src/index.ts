@@ -80,9 +80,15 @@ export function makeExecutor(
   };
 }
 
-/** 供 OpenAI 兼容接口使用的 tools 字段格式。 */
-export function toOpenAITools(): Array<{ type: "function"; function: ToolDefinition }> {
-  return tools.map((t) => ({ type: "function" as const, function: t }));
+/** 供 OpenAI 兼容接口使用的 tools 字段格式（function.parameters，而不是 input_schema）。 */
+export function toOpenAITools(): Array<{
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}> {
+  return tools.map((t) => ({
+    type: "function" as const,
+    function: { name: t.name, description: t.description, parameters: t.input_schema },
+  }));
 }
 
 /** 供 MCP Server 使用的扁平清单（服务端在 apps/desktop/src/main/mcp 自实现，不引 SDK，见 ADR-0026）。 */

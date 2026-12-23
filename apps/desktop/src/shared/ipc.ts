@@ -460,6 +460,187 @@ export interface NetworkTestResult {
   kind: NetworkErrorKind | null;
 }
 
+/** 内置 Agent 的错误大类：界面按 code 本地化，detail 只放安全的服务端摘要。 */
+export type AiErrorCode =
+  | "notConfigured"
+  | "emptyKey"
+  | "safeStorageUnavailable"
+  | "unavailable"
+  | "auth"
+  | "badRequest"
+  | "rateLimit"
+  | "server"
+  | "network"
+  | "timeout"
+  | "cancelled"
+  | "badResponse"
+  | "invalidModel"
+  | "disabled"
+  | "unknown";
+
+export type AiProviderProtocol = "openai" | "anthropic" | "gemini";
+
+/** 模型在渲染层/多供应商状态里的唯一标识；providerId 只能是官方短名或 custom_xxx。 */
+export function aiModelKey(providerId: string, modelId: string): string {
+  return `${providerId}::${modelId}`;
+}
+
+/** 合并 `/models` 与 models.dev 后的可用模型描述。 */
+export interface AiModelInfo {
+  /** 全局唯一的模型标识（providerId::modelId） */
+  key: string;
+  providerId: string;
+  providerName: string;
+  id: string;
+  name: string;
+  /** 元数据明确支持图片输入时才为 true；未知/纯文本按文本视图处理 */
+  vision: boolean;
+  /** false = 明确不支持；null = 元数据未知（允许选择）；true = 支持 */
+  toolCall: boolean | null;
+  contextWindow: number;
+  maxOutput: number;
+}
+
+export interface AiCustomModelConfig {
+  id: string;
+  name: string;
+  vision: boolean;
+  toolCall: boolean;
+  contextWindow: number;
+  maxOutput: number;
+}
+
+export interface AiProviderState {
+  id: string;
+  name: string;
+  protocol: AiProviderProtocol;
+  baseUrl: string;
+  official: boolean;
+  /** false = 已禁用：保留 Key、配置与缓存，但不进入 Agent 模型列表、不可发起请求 */
+  enabled: boolean;
+  configured: boolean;
+  keyMask: string | null;
+  models: AiModelInfo[];
+  /** 该供应商上次选择的模型 ID（不含 providerId） */
+  selectedModel: string | null;
+  /** 官方供应商最近一次拉取模型目录的时间（毫秒）；自定义供应商为 null */
+  fetchedAt: number | null;
+}
+
+export interface AiState {
+  configured: boolean;
+  providers: AiProviderState[];
+  models: AiModelInfo[];
+  /** 全局默认模型 key；新会话默认使用 */
+  selectedModel: string | null;
+  noticeSeen: boolean;
+}
+
+export interface AiActionResult {
+  ok: boolean;
+  code: AiErrorCode | null;
+  status: number | null;
+  detail: string | null;
+  modelCount: number | null;
+  providerId?: string | null;
+  state: AiState;
+}
+
+export interface AiModelSummary {
+  id: string;
+  name: string;
+}
+
+export interface AiModelsResult {
+  ok: boolean;
+  code: AiErrorCode | null;
+  status: number | null;
+  detail: string | null;
+  models: AiModelSummary[];
+}
+
+export interface AiCustomProviderInput {
+  id: string | null;
+  name: string;
+  baseUrl: string;
+  /** 空串/缺省表示沿用已保存的 Key */
+  apiKey?: string;
+  models: AiCustomModelConfig[];
+  /** 保存时尝试调用 `/models` 合并模型列表；失败不阻止保存 */
+  autoFetch?: boolean;
+}
+
+export interface AiDiscoverModelsInput {
+  providerId?: string | null;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+/** OpenAI-compatible 消息与工具定义：只走主进程到 OpenCode Go，渲染层不直接出网。 */
+export interface AiTextPart {
+  type: "text";
+  text: string;
+}
+
+export interface AiImagePart {
+  type: "image_url";
+  image_url: { url: string };
+}
+
+export type AiContent = string | Array<AiTextPart | AiImagePart>;
+
+export interface AiToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
+export interface AiChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content?: AiContent | null;
+  tool_calls?: AiToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+export interface AiToolDefinition {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+export interface AiUsage {
+  promptTokens: number | null;
+  completionTokens: number | null;
+}
+
+export interface AiAssistantResult {
+  content: string;
+  reasoning: string;
+  toolCalls: AiToolCall[];
+  finishReason: string | null;
+  usage: AiUsage | null;
+}
+
+export interface AiChatRequest {
+  id: string;
+  /** 每条会话稳定的路由 ID（OpenCode Go 要求的 x-opencode-session） */
+  sessionId: string;
+  providerId: string;
+  model: string;
+  messages: AiChatMessage[];
+  tools: AiToolDefinition[];
+}
+
+export type AiChatResult =
+  | { ok: true; message: AiAssistantResult }
+  | { ok: false; code: AiErrorCode; status: number | null; detail: string | null };
+
+export interface AiStreamEvent {
+  id: string;
+  kind: "text" | "reasoning";
+  delta: string;
+}
+
 export interface SqraftApi {
   readonly platform: string;
   file: {
@@ -540,6 +721,36 @@ export interface SqraftApi {
     set(input: NetworkSaveInput): Promise<NetworkSaveResult>;
     /** 用当前配置请求一次更新清单，验证代理是否真的通 */
     test(): Promise<NetworkTestResult>;
+  };
+  ai: {
+    /** 当前配置视图（不含 Key 明文） */
+    state(): Promise<AiState>;
+    /** 校验并保存官方供应商 Key；校验失败不覆盖旧 Key */
+    saveKey(providerId: string, apiKey: string): Promise<AiActionResult>;
+    /** 测试连接；传入空串时测试已保存的 Key，不保存新值 */
+    test(providerId: string, apiKey?: string): Promise<AiActionResult>;
+    /** 清除指定供应商的 Key、模型列表并停止该供应商运行中的请求；保留自定义供应商配置 */
+    clearKey(providerId: string): Promise<AiActionResult>;
+    /** 启用 / 禁用指定供应商（禁用保留全部配置与缓存，只是不参与 Agent 模型列表） */
+    setProviderEnabled(providerId: string, enabled: boolean): Promise<AiActionResult>;
+    /** 保存或新建自定义供应商（名称、Base URL、可选 Key、模型与能力） */
+    saveCustom(input: AiCustomProviderInput): Promise<AiActionResult>;
+    /** 删除自定义供应商及其 Key、模型缓存 */
+    deleteProvider(providerId: string): Promise<AiActionResult>;
+    /** 调取供应商的 `/models`（测试连接或自定义供应商自动获取模型） */
+    fetchModels(input: AiDiscoverModelsInput): Promise<AiModelsResult>;
+    /** 记住当前模型选择（全局模型 key） */
+    setModel(model: string): Promise<AiState>;
+    /** 记住首次出网提示已读 */
+    dismissNotice(): Promise<AiState>;
+    /** 开始一次模型请求；增量通过 onStream 推送，Promise 在完成/失败时收口 */
+    chat(request: AiChatRequest): Promise<AiChatResult>;
+    /** 中止一次运行中的模型请求 */
+    abort(id: string): void;
+    /** 主进程推送的流式增量 */
+    onStream(handler: (event: AiStreamEvent) => void): () => void;
+    /** 后台刷新模型目录等状态变化 */
+    onStateChanged(handler: (state: AiState) => void): () => void;
   };
   account: {
     /** 当前账号与登录门快照（渲染层挂载时取一次） */
@@ -697,6 +908,20 @@ export const CHANNELS = {
   networkState: "network:state",
   networkSet: "network:set",
   networkTest: "network:test",
+  aiState: "ai:state",
+  aiSaveKey: "ai:save-key",
+  aiTest: "ai:test",
+  aiClearKey: "ai:clear-key",
+  aiSaveCustom: "ai:save-custom",
+  aiDeleteProvider: "ai:delete-provider",
+  aiFetchModels: "ai:fetch-models",
+  aiSetProviderEnabled: "ai:set-provider-enabled",
+  aiSetModel: "ai:set-model",
+  aiDismissNotice: "ai:dismiss-notice",
+  aiChat: "ai:chat",
+  aiAbort: "ai:abort",
+  aiStream: "ai:stream",
+  aiStateChanged: "ai:state-changed",
   accountState: "account:state",
   accountChanged: "account:changed",
   accountLoginBegin: "account:login-begin",
