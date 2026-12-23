@@ -65,6 +65,10 @@ vi.stubGlobal("window", {
       },
       chat: (request: AiChatRequest) => chatHandler(request),
       abort: vi.fn(),
+      readWorkspaceFile: vi.fn(async () => ({ ok: false, error: "文件不存在" })),
+      listWorkspaceFiles: vi.fn(async () => ({ ok: true, files: [] })),
+      writeDesignSpec: vi.fn(async () => ({ ok: true, path: "design.md", bytes: 0 })),
+      extractAttachment: vi.fn(async () => ({ ok: false, code: "unreadable", error: "无法解析" })),
     },
   },
 });
@@ -84,11 +88,12 @@ const {
   aiUi,
 } = await import("./agent");
 const { createDocTab } = await import("./sessions");
+const { attachAgentFiles, filesForTab, clearAgentFiles, designSpecUi } = await import("./agent-files");
 const { activateTab } = await import("./store");
 const { createEmptyDoc } = await import("@sqraft/core");
 
-function openTab(): string {
-  const tab = createDocTab(createEmptyDoc());
+function openTab(file: { path?: string; name?: string } = {}): string {
+  const tab = createDocTab(createEmptyDoc(), file);
   activateTab(tab.id);
   return tab.id;
 }
@@ -108,6 +113,15 @@ beforeEach(() => {
   aiUi.loaded = false;
   aiUi.state = null;
   for (const id of Object.keys(conversationMap)) delete conversationMap[id];
+  (window.sqraft.ai as unknown as { readWorkspaceFile: unknown }).readWorkspaceFile = vi.fn(async () => ({
+    ok: false,
+    error: "文件不存在",
+  }));
+  (window.sqraft.ai as unknown as { extractAttachment: unknown }).extractAttachment = vi.fn(async () => ({
+    ok: false,
+    code: "unreadable",
+    error: "无法解析",
+  }));
 });
 
 describe("内置 Agent 执行循环", () => {
@@ -135,6 +149,191 @@ describe("内置 Agent 执行循环", () => {
     expect(conv.turns.filter((turn) => turn.role === "assistant")).toHaveLength(2);
     expect(conv.status).toBe("idle");
     expect(conv.running).toBe(false);
+  });
+
+  it("内置 Agent 的工具清单包含只给 Agent 的本地文件工具", async () => {
+    applyAiState(savedState);
+    const tabId = openTab();
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("好");
+    };
+    await sendAgentMessage(tabId, "看看");
+    const names = requests[0]!.tools.map((tool) => tool.function.name);
+    expect(names).toEqual(expect.arrayContaining(["list_files", "read_file", "write_file"]));
+  });
+
+  it("自动注入同目录 design.md 为只读设计规范", async () => {
+    applyAiState(savedState);
+    const tabId = openTab({ path: "/tmp/sqraft-project/doc.sqraft", name: "doc.sqraft" });
+    const read = vi.fn(async () => ({
+      ok: true,
+      path: "design.md",
+      content: "# Design rules\n- primary #3366ff",
+      startLine: 1,
+      endLine: 2,
+      totalLines: 2,
+      truncated: false,
+      mtimeMs: 1,
+    }));
+    (window.sqraft.ai as unknown as { readWorkspaceFile: typeof read }).readWorkspaceFile = read;
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("收到设计规范");
+    };
+    await sendAgentMessage(tabId, "按设计规范改一下");
+    expect(read).toHaveBeenCalledWith({ root: "/tmp/sqraft-project", path: "design.md", full: true });
+    const system = requests[0]!.messages[0];
+    expect(system.role).toBe("system");
+    expect(system.content).toContain("# Design rules");
+    expect(system.content).toContain("Design spec: design.md");
+  });
+
+  it("较大的 design.md（超过 16k 字符）在模型上下文充足时完整注入、不截断", async () => {
+    applyAiState(savedState);
+    const tabId = openTab({ path: "/tmp/sqraft-project/doc.sqraft", name: "doc.sqraft" });
+    const content = `# Spec\n${"A".repeat(20_000)}\nEND_MARKER`;
+    const read = vi.fn(async () => ({
+      ok: true,
+      path: "design.md",
+      content,
+      startLine: 1,
+      endLine: 3,
+      totalLines: 3,
+      truncated: false,
+      mtimeMs: 1,
+    }));
+    (window.sqraft.ai as unknown as { readWorkspaceFile: typeof read }).readWorkspaceFile = read;
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("收到");
+    };
+    await sendAgentMessage(tabId, "按完整规范改");
+    const system = requests[0]!.messages[0];
+    expect(system.role).toBe("system");
+    expect(system.content).toContain("A".repeat(20_000));
+    expect(system.content).toContain("END_MARKER");
+    expect(system.content).not.toContain("design.md truncated");
+    expect(designSpecUi[tabId]).toMatchObject({ loaded: true, truncated: false, totalChars: content.length });
+  });
+
+  it("design.md 超出模型上下文预算时才动态截断，并标记超出上下文", async () => {
+    savedState = testState([
+      {
+        key: "opencode-go::vision",
+        providerId: "opencode-go",
+        providerName: "OpenCode Go",
+        id: "vision",
+        name: "Vision",
+        vision: true,
+        toolCall: true,
+        contextWindow: 4000,
+        maxOutput: 500,
+      },
+    ]);
+    applyAiState(savedState);
+    const tabId = openTab({ path: "/tmp/sqraft-project/doc.sqraft", name: "doc.sqraft" });
+    const content = "B".repeat(50_000);
+    const read = vi.fn(async () => ({
+      ok: true,
+      path: "design.md",
+      content,
+      startLine: 1,
+      endLine: 1,
+      totalLines: 1,
+      truncated: false,
+      mtimeMs: 1,
+    }));
+    (window.sqraft.ai as unknown as { readWorkspaceFile: typeof read }).readWorkspaceFile = read;
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("收到");
+    };
+    await sendAgentMessage(tabId, "按规范改");
+    const system = requests[0]!.messages[0];
+    expect(system.role).toBe("system");
+    expect(system.content).toContain("Design spec: design.md (truncated to");
+    expect(system.content).toContain("[design.md truncated to fit the current model context");
+    expect(system.content).not.toContain("B".repeat(50_000));
+    const state = designSpecUi[tabId]!;
+    expect(state.truncated).toBe(true);
+    expect(state.totalChars).toBe(50_000);
+    expect(state.injectedChars).toBeGreaterThan(0);
+    expect(state.injectedChars!).toBeLessThan(50_000);
+  });
+
+  it("文本附件在发送时自动带入请求，后续轮次不重复注入，用户消息记录附件清单", async () => {
+    applyAiState(savedState);
+    const tabId = openTab();
+    const conv = ensureConversation(tabId);
+    await attachAgentFiles(tabId, [new File(["PRD 需求：卡片更透气"], "prd.md", { type: "text/markdown" })]);
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("收到附件");
+    };
+    expect(await sendAgentMessage(tabId, "请总结附件")).toBe(true);
+    const firstUser = requests[0]!.messages.find((message) => message.role === "user");
+    const firstContent = typeof firstUser?.content === "string" ? firstUser.content : JSON.stringify(firstUser?.content);
+    expect(firstContent).toContain("PRD 需求：卡片更透气");
+    expect(firstContent).toContain("--- File: prd.md (text) ---");
+    expect(conv.turns.find((turn) => turn.role === "user")?.files?.[0]).toMatchObject({
+      name: "prd.md",
+      kind: "text",
+    });
+    expect(filesForTab(tabId)[0]?.injected).toBe(true);
+
+    expect(await sendAgentMessage(tabId, "继续")).toBe(true);
+    const secondMessages = requests[1]!.messages;
+    const lastUser = [...secondMessages].reverse().find((message) => message.role === "user");
+    expect(JSON.stringify(lastUser?.content)).not.toContain("Attached files");
+    // 历史里仍保留首次注入，只出现一次
+    expect(JSON.stringify(secondMessages).split("PRD 需求：卡片更透气").length - 1).toBe(1);
+  });
+
+  it("Word / PPT / PDF 解析结果自动带入请求，且支持只发附件不写文字", async () => {
+    applyAiState(savedState);
+    const tabId = openTab();
+    const conv = ensureConversation(tabId);
+    (window.sqraft.ai as unknown as { extractAttachment: unknown }).extractAttachment = vi.fn(async () => ({
+      ok: true,
+      kind: "pdf",
+      content: "PDF 第一页正文",
+      pages: 2,
+      truncated: false,
+    }));
+    await attachAgentFiles(tabId, [
+      new File([new Uint8Array([1, 2, 3])], "brief.pdf", { type: "application/pdf" }),
+    ]);
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("看完了");
+    };
+    expect(await sendAgentMessage(tabId, "")).toBe(true);
+    const user = requests[0]!.messages.find((message) => message.role === "user");
+    const content = typeof user?.content === "string" ? user.content : JSON.stringify(user?.content);
+    expect(content).toContain("--- File: brief.pdf (pdf, 2 pages) ---");
+    expect(content).toContain("PDF 第一页正文");
+    expect(conv.turns.find((turn) => turn.role === "user")?.files?.[0]).toMatchObject({
+      name: "brief.pdf",
+      kind: "pdf",
+      pages: 2,
+    });
+  });
+
+  it("新会话清空会话附件", async () => {
+    applyAiState(savedState);
+    const tabId = openTab();
+    await attachAgentFiles(tabId, [new File(["abc"], "prd.md", { type: "text/markdown" })]);
+    expect(filesForTab(tabId)).toHaveLength(1);
+    newConversationForTab(tabId);
+    expect(filesForTab(tabId)).toHaveLength(0);
+    clearAgentFiles(tabId);
   });
 
   it("纯文本模型截图强制 format=text；视觉模型把截图转成 user 图片消息", async () => {
@@ -236,6 +435,48 @@ describe("内置 Agent 执行循环", () => {
     expect(conv.turns.some((turn) => turn.role === "notice")).toBe(true);
     const last = requests.at(-1)!;
     expect(last.messages.some((m) => m.role === "tool" && m.content === "[Earlier tool result compacted]")).toBe(true);
+  });
+
+  it("多轮大附件超过上下文阈值时压缩旧附件区块，保留最近一条与用户正文", async () => {
+    savedState = testState([
+      {
+        key: "opencode-go::vision",
+        providerId: "opencode-go",
+        providerName: "OpenCode Go",
+        id: "vision",
+        name: "Vision",
+        vision: true,
+        toolCall: true,
+        contextWindow: 6000,
+        maxOutput: 100,
+      },
+    ]);
+    applyAiState(savedState);
+    const tabId = openTab();
+    const conv = ensureConversation(tabId);
+    const requests: AiChatRequest[] = [];
+    chatHandler = async (request) => {
+      requests.push(request);
+      return ok("收到");
+    };
+    await attachAgentFiles(tabId, [new File(["A".repeat(5000)], "first.md", { type: "text/markdown" })]);
+    await sendAgentMessage(tabId, "第一轮");
+    expect(conv.compressed).toBe(false);
+
+    await attachAgentFiles(tabId, [new File(["B".repeat(5000)], "second.md", { type: "text/markdown" })]);
+    await sendAgentMessage(tabId, "第二轮");
+    expect(conv.compressed).toBe(true);
+    expect(conv.turns.some((turn) => turn.role === "notice")).toBe(true);
+
+    const second = requests[1]!;
+    const serialized = JSON.stringify(second.messages);
+    expect(serialized).not.toContain("A".repeat(4000));
+    expect(serialized).toContain("B".repeat(4000));
+    expect(serialized).toContain("[Earlier attachment content compacted: first.md (text)");
+    expect(serialized.split("=== Attached files").length - 1).toBe(1);
+    // 用户原始文字与文件引用仍在
+    expect(serialized).toContain("第一轮");
+    expect(serialized).toContain("第二轮");
   });
 
   it("停止后保留已完成步骤可继续，不重复用户消息", async () => {

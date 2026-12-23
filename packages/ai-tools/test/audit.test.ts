@@ -278,11 +278,11 @@ describe("replace_props：归一", () => {
 
 describe("工具表", () => {
   // 工具总数只在这一处断言：每次加工具只改这里，别在各功能测试里各抄一份（合并时最容易撞）。
-  it("audit_props 只读、replace_props 在 MUTATING_TOOLS 里，工具总数 44", () => {
+  it("audit_props 只读、replace_props 在 MUTATING_TOOLS 里，工具总数 47", () => {
     const names = tools.map((tool) => tool.name);
     expect(names).toContain("audit_props");
     expect(names).toContain("replace_props");
-    expect(names).toHaveLength(44);
+    expect(names).toHaveLength(47);
     expect(MUTATING_TOOLS.has("replace_props")).toBe(true);
     expect(MUTATING_TOOLS.has("audit_props")).toBe(false);
   });

@@ -22,6 +22,20 @@ import type { MessageKey } from "../shared/i18n";
 import { runBuiltInAgentTool } from "./mcp-host";
 import { tabLabel } from "./tab-label";
 import { MAX_AGENT_IMAGES } from "./agent-images";
+import { compactHistoryMessageContent, hasAttachmentBlock } from "./agent-history";
+import {
+  MAX_TOTAL_ATTACHMENT_INJECT_CHARS,
+  buildAttachmentInjection,
+  clearAgentFiles,
+  filesForTab,
+  hasDesignSpecSource,
+  hasPendingAttachments,
+  markAttachmentsInjected,
+  pendingAttachmentsForTab,
+  refreshDesignSpec,
+  updateDesignSpecInjection,
+  type AgentDesignSpec,
+} from "./agent-files";
 
 export const MAX_AGENT_QUEUE = 12;
 
@@ -54,11 +68,20 @@ export interface AgentToolStep {
   expanded: boolean;
 }
 
+export interface AgentUserFileRef {
+  name: string;
+  kind: string;
+  pages?: number;
+  truncated?: boolean;
+}
+
 export interface AgentUserTurn {
   id: string;
   role: "user";
   text: string;
   images: AgentImageAttachment[];
+  /** 本次消息自动带入请求的会话附件（只作界面展示，内容已在请求历史里） */
+  files?: AgentUserFileRef[];
 }
 
 export interface AgentAssistantTurn {
@@ -121,6 +144,8 @@ const TOOLS = toOpenAITools() as AiToolDefinition[];
 const KEEP_RECENT_TOOL_RESULTS = 6;
 const MAX_OUTPUT_RESERVE = 16_384;
 const COMPACT_RATIO = 0.7;
+/** design.md 区块自身的标题与截断提示预留（保守估算） */
+const DESIGN_SPEC_RESERVED_TOKENS = 256;
 let seq = 0;
 let installedCleanup: (() => void) | null = null;
 
@@ -191,6 +216,7 @@ export function ensureConversation(tabId: string): AgentConversation {
   const conv = newConversation(tabId, aiUi.state?.selectedModel ?? null);
   conversationMap[tabId] = conv;
   histories.set(tabId, []);
+  void refreshDesignSpec(tabId);
   return conv;
 }
 
@@ -234,6 +260,7 @@ function disposeConversation(tabId: string): void {
     if (target.tabId === tabId) streamTargets.delete(runId);
   }
   histories.delete(tabId);
+  clearAgentFiles(tabId);
   delete conversationMap[tabId];
 }
 
@@ -255,7 +282,9 @@ export function newConversationForTab(tabId: string): void {
   if (current?.running) return;
   const modelId = current?.modelId ?? aiUi.state?.selectedModel ?? null;
   histories.set(tabId, []);
+  clearAgentFiles(tabId);
   conversationMap[tabId] = newConversation(tabId, modelId);
+  void refreshDesignSpec(tabId);
 }
 
 export function setAgentModel(tabId: string, modelKey: string): void {
@@ -277,7 +306,15 @@ export function removeConversationAttachment(tabId: string, attachmentId: string
 export function enqueueAgentMessage(tabId: string, rawText: string, images: AgentImageAttachment[] = []): boolean {
   const conv = conversationMap[tabId];
   const text = rawText.trim();
-  if (!conv || !conv.running || conv.stopRequested || conv.stopping || (!text && images.length === 0)) return false;
+  if (
+    !conv ||
+    !conv.running ||
+    conv.stopRequested ||
+    conv.stopping ||
+    (!text && images.length === 0 && !hasPendingAttachments(tabId))
+  ) {
+    return false;
+  }
   if (conv.queue.length >= MAX_AGENT_QUEUE) return false;
   if (!aiUi.state?.configured) return false;
   if (!findModel(conv.modelId)) return false;
@@ -360,7 +397,7 @@ function mapContentForModel(content: AiChatMessage["content"], vision: boolean):
   return content;
 }
 
-function systemPrompt(session: TabSession): string {
+function systemPrompt(session: TabSession, designSpec: AgentDesignSpec | null = null): string {
   const doc = session.store.doc;
   const pageNode = session.view.activePageId ? doc.nodes[session.view.activePageId] : null;
   const selection = session.view.selection
@@ -371,20 +408,56 @@ function systemPrompt(session: TabSession): string {
     "You are Sqraft's built-in design agent.",
     "You can inspect and edit only the current document tab through the provided tools. Never claim to have performed an action you did not call.",
     "Use search_nodes/read_document/app_state to inspect the document instead of guessing. Prefer Token references when a design system exists; a strict Token mode rejects literal colors.",
-    "Do not try to open, close, save, export, or switch files/tabs; the user does these manually. Every write tool call is one undo step.",
+    "Do not try to open, close, save, export, or switch document files/tabs; the user does these manually. Every write tool call is one undo step.",
     "If a model supports image input, screenshot returns an image for self-checking; otherwise use screenshot with format=\"text\".",
     "Tool failures are returned as tool results — read them and correct your next call.",
     "Reply in the user's language, concisely, and summarize the actual changes.",
+    "For local project files use list_files / read_file (workspace folder = the saved document's folder; attached files are also readable). write_file is restricted to design.md in the document folder; never claim to edit other files.",
+    "Session attachments (text, HTML, Markdown, Word, PowerPoint, PDF) are automatically extracted and included in the user message that first sees them; do not call read_file unless the content is marked truncated or you need another workspace file.",
     "",
     "Current environment:",
     `- Active tab id: ${session.id} (${tabLabel(session)})`,
     `- Active page: ${pageNode?.type === "page" ? `${pageNode.id} (${pageNode.name})` : "none"}`,
     `- Selection: ${selection.length > 0 ? selection.join("; ") : "none"}`,
     `- Strict tokens: ${doc.strictTokens === true ? "on" : "off"}`,
+    `- Attached files: ${filesForTab(session.id)
+      .filter((file) => file.status === "ready")
+      .map((file) => {
+        const meta: string[] = [file.kind];
+        if (typeof file.pages === "number") meta.push(`${file.pages} pages`);
+        if (file.truncated === true) meta.push("truncated");
+        return `${file.name} (${meta.join(", ")})`;
+      })
+      .join("; ") || "none"}`,
+    `- Design spec: ${
+      designSpec
+        ? `${designSpec.source}${
+            designSpec.truncated
+              ? ` (truncated to ${designSpec.content.length} of ${designSpec.totalChars ?? designSpec.content.length} chars for the current model context)`
+              : ""
+          }`
+        : "none"
+    }`,
+    ...(designSpec
+      ? [
+          "",
+          "## UI design specification (design.md)",
+          "Read-only reference for UI decisions unless the user explicitly asks to update design.md.",
+          designSpec.content,
+          ...(designSpec.truncated
+            ? ["[design.md truncated to fit the current model context; use read_file to inspect the rest if needed]"]
+            : []),
+        ]
+      : []),
   ].join("\n");
 }
 
-function buildRequestMessages(conv: AgentConversation, session: TabSession, model: AiModelInfo): AiChatMessage[] {
+function buildRequestMessages(
+  conv: AgentConversation,
+  session: TabSession,
+  model: AiModelInfo,
+  designSpec: AgentDesignSpec | null = null,
+): AiChatMessage[] {
   const history = histories.get(conv.tabId) ?? [];
   const vision = model.vision === true;
   const mapped = history.map((message): AiChatMessage => {
@@ -404,7 +477,7 @@ function buildRequestMessages(conv: AgentConversation, session: TabSession, mode
     }
     return { role: message.role, content: mapContentForModel(message.content, vision) };
   });
-  return [{ role: "system", content: systemPrompt(session) }, ...mapped];
+  return [{ role: "system", content: systemPrompt(session, designSpec) }, ...mapped];
 }
 
 function currentPromptTokens(conv: AgentConversation, messages: AiChatMessage[]): number {
@@ -422,23 +495,48 @@ function shouldCompact(conv: AgentConversation, model: AiModelInfo, messages: Ai
   return prompt + reserve > model.contextWindow * COMPACT_RATIO;
 }
 
-function compactHistory(conv: AgentConversation, keepRecentToolResults: number): boolean {
+function compactHistory(
+  conv: AgentConversation,
+  keepRecentToolResults: number,
+  keepRecentAttachments = Number.MAX_SAFE_INTEGER,
+): boolean {
   const history = histories.get(conv.tabId);
   if (!history) return false;
+  let changed = false;
+
   const toolIndices: number[] = [];
   history.forEach((message, index) => {
     if (message.role === "tool") toolIndices.push(index);
   });
-  if (toolIndices.length === 0) return false;
-  const keep = new Set(toolIndices.slice(Math.max(0, toolIndices.length - keepRecentToolResults)));
-  let changed = false;
-  for (const index of toolIndices) {
-    if (keep.has(index)) continue;
-    const message = history[index]!;
-    if (message.content === "[Earlier tool result compacted]") continue;
-    history[index] = { ...message, content: "[Earlier tool result compacted]" };
-    changed = true;
+  if (toolIndices.length > 0) {
+    const keep = new Set(toolIndices.slice(Math.max(0, toolIndices.length - keepRecentToolResults)));
+    for (const index of toolIndices) {
+      if (keep.has(index)) continue;
+      const message = history[index]!;
+      if (message.content === "[Earlier tool result compacted]") continue;
+      history[index] = { ...message, content: "[Earlier tool result compacted]" };
+      changed = true;
+    }
   }
+
+  if (keepRecentAttachments < Number.MAX_SAFE_INTEGER) {
+    const attachmentIndices: number[] = [];
+    history.forEach((message, index) => {
+      if (message.role === "user" && hasAttachmentBlock(message.content)) attachmentIndices.push(index);
+    });
+    const keepAttachments = new Set(
+      attachmentIndices.slice(Math.max(0, attachmentIndices.length - keepRecentAttachments)),
+    );
+    for (const index of attachmentIndices) {
+      if (keepAttachments.has(index)) continue;
+      const message = history[index]!;
+      const compacted = compactHistoryMessageContent(message.content);
+      if (!compacted.changed) continue;
+      history[index] = { ...message, content: compacted.content };
+      changed = true;
+    }
+  }
+
   if (changed) {
     // 压缩后实际 token 已变化，下轮按新历史重新估算
     conv.lastPromptTokens = null;
@@ -447,15 +545,73 @@ function compactHistory(conv: AgentConversation, keepRecentToolResults: number):
   return changed;
 }
 
-function maybeCompact(conv: AgentConversation, session: TabSession, model: AiModelInfo): AiChatMessage[] {
-  let messages = buildRequestMessages(conv, session, model);
-  if (!shouldCompact(conv, model, messages)) return messages;
+/**
+ * 按当前模型上下文动态裁剪 design.md：完整文件最多 1MB，只有当「70% 窗口 − 输出预留 − 其余消息估算」
+ * 放不下时才截断；普通大小的 design.md 会完整注入。返回带截断标记的副本，不改缓存中的完整内容。
+ */
+function fitDesignSpec(
+  conv: AgentConversation,
+  session: TabSession,
+  model: AiModelInfo,
+  designSpec: AgentDesignSpec | null,
+): AgentDesignSpec | null {
+  if (!designSpec) return null;
+  const baseMessages = buildRequestMessages(conv, session, model, null);
+  const baseTokens = estimateMessagesTokens(baseMessages);
+  const reserve = Math.min(model.maxOutput, MAX_OUTPUT_RESERVE);
+  const threshold = Math.floor(model.contextWindow * COMPACT_RATIO);
+  const availableTokens = Math.max(
+    0,
+    threshold - reserve - baseTokens - DESIGN_SPEC_RESERVED_TOKENS,
+  );
+  const maxChars = Math.max(0, Math.floor(availableTokens * 1.5));
+  const totalChars = designSpec.content.length;
+  const truncated = designSpec.truncated || totalChars > maxChars;
+  const content = totalChars > maxChars ? designSpec.content.slice(0, maxChars) : designSpec.content;
+  return { ...designSpec, content, truncated, totalChars };
+}
+
+function recordDesignSpecInjection(
+  conv: AgentConversation,
+  designSpec: AgentDesignSpec | null,
+  fitted: AgentDesignSpec | null,
+): void {
+  if (!designSpec) return;
+  updateDesignSpecInjection(conv.tabId, {
+    truncated: fitted?.truncated === true,
+    injectedChars: fitted?.content.length ?? 0,
+    totalChars: designSpec.content.length,
+  });
+}
+
+function maybeCompact(
+  conv: AgentConversation,
+  session: TabSession,
+  model: AiModelInfo,
+  designSpec: AgentDesignSpec | null = null,
+): AiChatMessage[] {
+  let fitted = fitDesignSpec(conv, session, model, designSpec);
+  let messages = buildRequestMessages(conv, session, model, fitted);
+  if (!shouldCompact(conv, model, messages)) {
+    recordDesignSpecInjection(conv, designSpec, fitted);
+    return messages;
+  }
   let changed = false;
   for (const keep of [KEEP_RECENT_TOOL_RESULTS, 3, 1, 0]) {
     if (!compactHistory(conv, keep)) continue;
     changed = true;
-    messages = buildRequestMessages(conv, session, model);
+    fitted = fitDesignSpec(conv, session, model, designSpec);
+    messages = buildRequestMessages(conv, session, model, fitted);
     if (!shouldCompact(conv, model, messages)) break;
+  }
+  if (shouldCompact(conv, model, messages)) {
+    for (const keepAttachments of [1, 0]) {
+      if (!compactHistory(conv, 0, keepAttachments)) continue;
+      changed = true;
+      fitted = fitDesignSpec(conv, session, model, designSpec);
+      messages = buildRequestMessages(conv, session, model, fitted);
+      if (!shouldCompact(conv, model, messages)) break;
+    }
   }
   if (changed) {
     conv.compressed = true;
@@ -464,6 +620,7 @@ function maybeCompact(conv: AgentConversation, session: TabSession, model: AiMod
       conv.turns.push({ id: nextId("notice"), role: "notice" });
     }
   }
+  recordDesignSpecInjection(conv, designSpec, fitted);
   return messages;
 }
 
@@ -564,7 +721,12 @@ async function runLoop(conv: AgentConversation, session: TabSession): Promise<Ag
         conv.canRetry = true;
         return "error";
       }
-      const messages = maybeCompact(conv, session, model);
+      const designSpec = hasDesignSpecSource(conv.tabId) ? await refreshDesignSpec(conv.tabId) : null;
+      if (conv.stopRequested || conversationMap[conv.tabId] !== conv) {
+        markStopped(conv);
+        return "stopped";
+      }
+      const messages = maybeCompact(conv, session, model, designSpec);
       const assistantTurn: AgentAssistantTurn = reactive({
         id: nextId("assistant"),
         role: "assistant" as const,
@@ -748,13 +910,21 @@ async function runLoop(conv: AgentConversation, session: TabSession): Promise<Ag
   }
 }
 
-function userContent(text: string, images: AgentImageAttachment[]): AiContent {
+function userContent(text: string, images: AgentImageAttachment[], attachmentBlock = ""): AiContent {
   const trimmed = text.trim();
-  if (images.length === 0) return trimmed;
+  const combined = [trimmed, attachmentBlock].filter(Boolean).join("\n\n");
+  if (images.length === 0) return combined;
   const parts: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> = [];
-  if (trimmed) parts.push({ type: "text", text: trimmed });
+  if (combined) parts.push({ type: "text", text: combined });
   for (const image of images) parts.push({ type: "image_url", image_url: { url: image.dataUrl } });
   return parts;
+}
+
+function attachmentInjectBudget(conv: AgentConversation): number {
+  const model = findModel(conv.modelId);
+  const contextWindow = model?.contextWindow ?? 128_000;
+  const budget = Math.floor(contextWindow * 0.25 * 1.5);
+  return Math.max(4_000, Math.min(MAX_TOTAL_ATTACHMENT_INJECT_CHARS, budget));
 }
 
 async function runUserMessage(
@@ -765,15 +935,28 @@ async function runUserMessage(
 ): Promise<AgentRunOutcome> {
   const text = rawText.trim();
   const attachments = images.map((image) => ({ ...image }));
+  const pendingFiles = pendingAttachmentsForTab(conv.tabId).filter((file) => file.content.length > 0);
+  const attachmentBlock = buildAttachmentInjection(pendingFiles, attachmentInjectBudget(conv));
+  const userFiles = pendingFiles.map((file) => ({
+    name: file.name,
+    kind: file.kind,
+    ...(typeof file.pages === "number" ? { pages: file.pages } : {}),
+    ...(file.truncated === true ? { truncated: true } : {}),
+  }));
   conv.turns.push({
     id: nextId("user"),
     role: "user",
     text,
     images: attachments,
+    ...(userFiles.length > 0 ? { files: userFiles } : {}),
   });
   const history = histories.get(conv.tabId) ?? [];
   histories.set(conv.tabId, history);
-  history.push({ role: "user", content: userContent(text, attachments) });
+  history.push({ role: "user", content: userContent(text, attachments, attachmentBlock) });
+  markAttachmentsInjected(
+    conv.tabId,
+    pendingFiles.map((file) => file.id),
+  );
   conv.error = null;
   return runLoop(conv, session);
 }
@@ -816,7 +999,7 @@ async function afterRun(conv: AgentConversation, session: TabSession, outcome: A
 export async function sendAgentMessage(tabId: string, rawText: string, images: AgentImageAttachment[] = []): Promise<boolean> {
   const conv = ensureConversation(tabId);
   const text = rawText.trim();
-  if (conv.running || (!text && images.length === 0)) return false;
+  if (conv.running || (!text && images.length === 0 && !hasPendingAttachments(tabId))) return false;
   const session = activeSession();
   if (session.kind !== "doc" || session.id !== tabId) return false;
   if (!aiUi.state?.configured) {

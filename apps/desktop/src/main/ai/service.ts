@@ -26,6 +26,8 @@ import {
 } from "../../shared/ipc";
 import { logApp } from "../mcp/log";
 import { loadAiCache, saveAiCache, type AiCatalogCache, type ProviderCache } from "./cache";
+import { registerAiFileChannels } from "./files";
+import { shutdownAttachmentWorker } from "./attachment-service";
 import {
   AiProtocolError,
   CATALOG_TTL_MS,
@@ -492,6 +494,7 @@ export async function initAi(): Promise<void> {
 export function shutdownAi(): void {
   for (const { controller } of activeChats.values()) controller.abort();
   activeChats.clear();
+  shutdownAttachmentWorker();
 }
 
 function parseCustomModels(raw: unknown): StoredCustomModel[] | null {
@@ -991,6 +994,7 @@ async function handleChat(
 }
 
 export function registerAiChannels(): void {
+  registerAiFileChannels();
   ipcMain.handle(CHANNELS.aiState, (): AiState => {
     triggerBackgroundRefresh();
     return buildAiState();

@@ -142,9 +142,15 @@ if (bundles.length === 0) {
   problems.push("asar 里找不到渲染层 bundle（/out/renderer/**/*.js）");
 } else {
   const largest = bundles.reduce((a, b) => (a.size >= b.size ? a : b));
-  const lines = asar.read(largest).toString("utf8").split("\n").length;
-  if (lines > 50) {
-    problems.push(`${largest.path} 有 ${lines} 行，看起来没有压缩（预期 esbuild 产出个位数行）`);
+  // 第三方包（Vue）的许可注释与模板字符串自带换行，不能只看总行数；
+  // 压缩后的 bundle 会有一行超长代码（几十万字符），未压缩则有几千行、最长行很短
+  const code = asar.read(largest).toString("utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const codeLines = code.split("\n");
+  const longest = codeLines.reduce((max, line) => Math.max(max, line.length), 0);
+  if (codeLines.length > 200 || longest < 5000) {
+    problems.push(
+      `${largest.path} 去注释后有 ${codeLines.length} 行、最长行 ${longest} 字符，看起来没有压缩（预期 esbuild 产出超长行）`,
+    );
   }
 }
 

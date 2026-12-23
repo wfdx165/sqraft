@@ -30,6 +30,7 @@ import {
   setAgentPanelPosition,
   setAgentPanelSize,
 } from "../agent-panel-size";
+import { hasPendingAttachments, isParsingAttachments, workspaceRootForTab } from "../agent-files";
 import { panelWidths, panelsUi, setAgentPanelOpen } from "../focus";
 import { activeSession, docTabs, isDocActive } from "../sessions";
 import { openSettings } from "../settings";
@@ -48,13 +49,19 @@ const configured = computed(() => aiUi.state?.configured === true);
 const noticeSeen = computed(() => aiUi.state?.noticeSeen === true);
 const vision = computed(() => model.value?.vision === true);
 const hasTurns = computed(() => (conv.value?.turns.length ?? 0) > 0);
+const parsingAttachments = computed(() => isParsingAttachments(tabId.value));
 const hasInput = computed(
-  () => !!conv.value && (conv.value.draft.trim().length > 0 || conv.value.attachments.length > 0),
+  () =>
+    !!conv.value &&
+    (conv.value.draft.trim().length > 0 ||
+      conv.value.attachments.length > 0 ||
+      hasPendingAttachments(tabId.value)),
 );
 const canSend = computed(
   () =>
     !!conv.value &&
     !conv.value.running &&
+    !parsingAttachments.value &&
     !!model.value &&
     configured.value &&
     (!conv.value.attachments.length || vision.value) &&
@@ -64,6 +71,7 @@ const canQueue = computed(
   () =>
     !!conv.value &&
     conv.value.running &&
+    !parsingAttachments.value &&
     !!model.value &&
     configured.value &&
     (!conv.value.attachments.length || vision.value) &&
@@ -291,6 +299,17 @@ function stop(): void {
   if (conv.value) stopAgent(conv.value.tabId);
 }
 
+async function generateDesignSpec(): Promise<void> {
+  const c = conv.value;
+  if (!c || c.running || !configured.value || !model.value || parsingAttachments.value) return;
+  if (!workspaceRootForTab(c.tabId)) {
+    showToast(t("ai.input.saveFirstForDesign"), "error");
+    return;
+  }
+  await sendAgentMessage(c.tabId, t("ai.design.prompt"));
+  focusComposer();
+}
+
 function pickModel(key: string): void {
   if (!conv.value) return;
   setAgentModel(conv.value.tabId, key);
@@ -454,6 +473,7 @@ function useExample(text: string): void {
       @clear-queue="clearQueued"
       @remove-queue="removeQueued"
       @select-model="pickModel"
+      @generate-design="generateDesignSpec"
     />
   </div>
 </template>

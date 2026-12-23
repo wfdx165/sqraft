@@ -25,6 +25,7 @@ import { MAX_DOC_TABS, activeSession, docTabs, sessionState, type TabSession } f
 import { tabLabel } from "./tab-label";
 import { noActiveDocument, tabIdRequired, tabNotActive } from "../shared/agent-text";
 import type { AppState, DocumentHost } from "@sqraft/ai-tools";
+import { isAgentFileTool, runAgentFileTool } from "./agent-files";
 import {
   buildAgentChanges,
   captureAgentPreNames,
@@ -628,6 +629,16 @@ export function installMcpHost(): void {
   builtInRunner = async (session, name, rawArgs) => {
     if (session.kind !== "doc") {
       return { ok: false, error: noActiveDocument(docTabs().map(tabLabel)) };
+    }
+    if (isAgentFileTool(name)) {
+      if (name === "write_file" && !accountCanEdit.value) {
+        return { ok: false, error: AGENT_TEXT.accountReadOnly };
+      }
+      try {
+        return { ok: true, value: await runAgentFileTool(session, name, rawArgs) };
+      } catch (error) {
+        return { ok: false, error: agentErrorText(error) };
+      }
     }
     if (name === "screenshot" && sessionState.activeId !== session.id) {
       return { ok: false, error: AGENT_TEXT.backgroundScreenshot };

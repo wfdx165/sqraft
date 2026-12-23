@@ -621,6 +621,59 @@ export interface AiAssistantResult {
   usage: AiUsage | null;
 }
 
+
+export interface AiWorkspaceReadInput {
+  root: string;
+  path: string;
+  startLine?: number;
+  endLine?: number;
+  /** 完整读取（忽略 2000 / 500 行分段限制，仍受 1MB 文件上限约束）；design.md 上下文使用 */
+  full?: boolean;
+}
+
+export interface AiWorkspaceReadResult {
+  ok: boolean;
+  error?: string;
+  path?: string;
+  content?: string;
+  startLine?: number;
+  endLine?: number;
+  totalLines?: number;
+  truncated?: boolean;
+  mtimeMs?: number;
+  bytes?: number;
+}
+
+export interface AiWorkspaceListResult {
+  ok: boolean;
+  error?: string;
+  files: string[];
+}
+
+export interface AiWorkspaceWriteResult {
+  ok: boolean;
+  error?: string;
+  path?: string;
+  bytes?: number;
+  mtimeMs?: number;
+}
+
+export interface AiExtractAttachmentInput {
+  name: string;
+  bytes: Uint8Array;
+}
+
+export interface AiExtractAttachmentResult {
+  ok: boolean;
+  error?: string;
+  code?: import("./ai-files").AiAttachmentErrorCode;
+  kind?: import("./ai-files").AiAttachmentKind;
+  content?: string;
+  pages?: number;
+  truncated?: boolean;
+  bytes?: number;
+}
+
 export interface AiChatRequest {
   id: string;
   /** 每条会话稳定的路由 ID（OpenCode Go 要求的 x-opencode-session） */
@@ -739,6 +792,14 @@ export interface SqraftApi {
     deleteProvider(providerId: string): Promise<AiActionResult>;
     /** 调取供应商的 `/models`（测试连接或自定义供应商自动获取模型） */
     fetchModels(input: AiDiscoverModelsInput): Promise<AiModelsResult>;
+    /** 读取当前工作区（文档所在目录）内文本文件；支持行范围 */
+    readWorkspaceFile(input: AiWorkspaceReadInput): Promise<AiWorkspaceReadResult>;
+    /** 列出当前工作区内的文本文件（忽略隐藏目录与 node_modules） */
+    listWorkspaceFiles(root: string): Promise<AiWorkspaceListResult>;
+    /** 仅允许写工作区根目录下的 design.md（原子写） */
+    writeDesignSpec(root: string, content: string): Promise<AiWorkspaceWriteResult>;
+    /** 解析附件二进制（PDF / DOCX / PPTX）为文本，只在内存中处理 */
+    extractAttachment(input: AiExtractAttachmentInput): Promise<AiExtractAttachmentResult>;
     /** 记住当前模型选择（全局模型 key） */
     setModel(model: string): Promise<AiState>;
     /** 记住首次出网提示已读 */
@@ -915,6 +976,10 @@ export const CHANNELS = {
   aiSaveCustom: "ai:save-custom",
   aiDeleteProvider: "ai:delete-provider",
   aiFetchModels: "ai:fetch-models",
+  aiReadWorkspaceFile: "ai:read-workspace-file",
+  aiListWorkspaceFiles: "ai:list-workspace-files",
+  aiWriteDesignSpec: "ai:write-design-spec",
+  aiExtractAttachment: "ai:extract-attachment",
   aiSetProviderEnabled: "ai:set-provider-enabled",
   aiSetModel: "ai:set-model",
   aiDismissNotice: "ai:dismiss-notice",

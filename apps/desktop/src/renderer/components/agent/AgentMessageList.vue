@@ -62,6 +62,13 @@ function toggleStep(step: AgentToolStep): void {
 
     <div v-else-if="turn.role === 'user'" class="msg user">
       <div v-if="turn.text" class="bubble">{{ turn.text }}</div>
+      <div v-if="turn.files && turn.files.length > 0" class="user-files">
+        <span v-for="file in turn.files" :key="file.name" class="user-file" :title="file.name">
+          <span class="file-chip-kind">{{ file.kind.toUpperCase() }}</span>
+          <span>{{ file.name }}</span>
+          <span v-if="file.truncated" class="file-chip-meta">{{ t("ai.input.attachmentTruncated") }}</span>
+        </span>
+      </div>
       <div v-if="turn.images.length > 0" class="user-images">
         <img
           v-for="image in turn.images"

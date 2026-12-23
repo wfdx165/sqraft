@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AiModelInfo } from "../../../shared/ipc";
 import type { AgentConversation } from "../../agent";
 import { MAX_AGENT_QUEUE } from "../../agent";
-import { addAgentImageFiles, agentImageFileFromBytes } from "../../agent-input";
+import { addAgentImageFiles, agentImageFileFromBytes, classifyAgentInputFiles } from "../../agent-input";
+import {
+  attachAgentFiles,
+  designSpecUi,
+  filesForTab,
+  isParsingAttachments,
+  refreshDesignSpec,
+  removeAgentFile,
+  workspaceRootForTab,
+} from "../../agent-files";
 import { isAcceptedAgentImage } from "../../agent-images";
+import { AI_DOCUMENT_ACCEPT, AI_TEXT_ACCEPT } from "../../../shared/ai-files";
 import { classifyAgentPaste } from "../../agent-panel-interactions";
 import { t } from "../../i18n";
 import { showToast } from "../../toast";
@@ -31,11 +41,27 @@ const emit = defineEmits<{
   (e: "clear-queue"): void;
   (e: "remove-queue", id: string): void;
   (e: "select-model", key: string): void;
+  (e: "generate-design"): void;
 }>();
+
+const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
+const fileAccept = `${IMAGE_ACCEPT},${AI_TEXT_ACCEPT},${AI_DOCUMENT_ACCEPT}`;
 
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const dragOver = ref(false);
+const attachedTextFiles = computed(() => filesForTab(props.conv.tabId));
+const parsingAttachments = computed(() => isParsingAttachments(props.conv.tabId));
+const designSpec = computed(() => designSpecUi[props.conv.tabId] ?? null);
+const workspaceRoot = computed(() => workspaceRootForTab(props.conv.tabId));
+
+watch(
+  workspaceRoot,
+  (root, previous) => {
+    if (root !== previous) void refreshDesignSpec(props.conv.tabId);
+  },
+  { immediate: true },
+);
 
 function resizeTextarea(): void {
   const el = textareaEl.value;
@@ -75,7 +101,7 @@ function onDraftInput(event: Event): void {
   resizeTextarea();
 }
 
-function pickImages(): void {
+function pickFiles(): void {
   fileInput.value?.click();
 }
 
@@ -88,7 +114,12 @@ function onFileInput(event: Event): void {
 
 function addFiles(files: File[]): void {
   if (files.length === 0) return;
-  void addAgentImageFiles(props.conv.tabId, files);
+  const grouped = classifyAgentInputFiles(files);
+  if (grouped.images.length > 0) void addAgentImageFiles(props.conv.tabId, grouped.images);
+  const attachments = [...grouped.textFiles, ...grouped.documentFiles];
+  if (attachments.length > 0) void attachAgentFiles(props.conv.tabId, attachments);
+  if (grouped.legacyOffice.length > 0) showToast(t("ai.input.legacyOfficeUnsupported"), "error");
+  if (grouped.unsupported.length > 0) showToast(t("ai.input.fileUnsupported"), "error");
 }
 
 function onPaste(event: ClipboardEvent): void {
@@ -172,6 +203,10 @@ function onRemoveAttachment(id: string): void {
   emit("remove-attachment", id);
 }
 
+function onRemoveTextFile(id: string): void {
+  removeAgentFile(props.conv.tabId, id);
+}
+
 function onRemoveQueue(id: string): void {
   emit("remove-queue", id);
 }
@@ -213,6 +248,37 @@ function onSend(): void {
         </div>
       </div>
 
+      <div v-if="designSpec || attachedTextFiles.length > 0" class="file-context">
+        <span
+          v-if="designSpec"
+          class="design-status"
+          :title="
+            designSpec.totalChars
+              ? `${designSpec.source} · ${designSpec.injectedChars ?? designSpec.totalChars}/${designSpec.totalChars}`
+              : designSpec.source
+          "
+        >
+          <span class="design-status-dot" aria-hidden="true"></span>
+          {{ t("ai.input.designLoaded") }}<template v-if="designSpec.truncated">{{ t("ai.input.designTruncated") }}</template>
+        </span>
+        <span
+          v-for="file in attachedTextFiles"
+          :key="file.id"
+          class="file-chip"
+          :class="{ parsing: file.status === 'parsing' }"
+          :title="file.name"
+        >
+          <span class="file-chip-kind">{{ file.kind.toUpperCase() }}</span>
+          <span class="file-chip-name">{{ file.name }}</span>
+          <span v-if="file.status === 'parsing'" class="file-chip-meta">{{ t("ai.input.fileParsing") }}</span>
+          <template v-else>
+            <span v-if="file.pages" class="file-chip-meta">{{ t("ai.input.attachmentPages", { pages: file.pages }) }}</span>
+            <span v-if="file.truncated" class="file-chip-meta">{{ t("ai.input.attachmentTruncated") }}</span>
+          </template>
+          <button type="button" :aria-label="t('ai.input.remove')" @click="onRemoveTextFile(file.id)">✕</button>
+        </span>
+      </div>
+
       <textarea
         ref="textareaEl"
         :value="conv.draft"
@@ -234,14 +300,31 @@ function onSend(): void {
           @select="onSelectModel"
           @focus-input="focus"
         />
-        <button class="ghost attach" type="button" :disabled="!model" @click="pickImages">
+        <button
+          class="ghost attach"
+          type="button"
+          :disabled="!model"
+          :title="t('ai.input.attachHint')"
+          :aria-label="t('ai.input.attachHint')"
+          @click="pickFiles"
+        >
           <Icon name="paperclip" :size="14" />
+        </button>
+        <button
+          class="ghost design-button"
+          type="button"
+          :disabled="!model || !configured || conv.running || parsingAttachments"
+          :title="t('ai.input.designSpecHint')"
+          :aria-label="t('ai.input.designSpecHint')"
+          @click="emit('generate-design')"
+        >
+          {{ t("ai.input.designSpec") }}
         </button>
         <input
           ref="fileInput"
           class="file-input"
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
+          :accept="fileAccept"
           multiple
           @change="onFileInput"
         />

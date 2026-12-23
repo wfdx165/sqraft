@@ -49,6 +49,7 @@ import { normalizeExportSettings } from "./preferences";
 import { performExportFile } from "./export-file";
 import { rebuildMenu } from "./menu";
 import { isLocked, isSignedIn } from "./account";
+import { rememberWorkspacePath } from "./workspace-roots";
 
 const SQRAFT_FILTER = () => [{ name: t("fileFilter.sqraft"), extensions: ["sqraft"] }];
 
@@ -106,6 +107,7 @@ export function registerFileChannels(): void {
     }
     try {
       const file = await stageDocument(path);
+      await rememberWorkspacePath(file.path);
       await touchRecentFile(path);
       logApp("info", "file/open ok", { path, bytes: file.size, ms: Date.now() - started });
       return { status: "ok", file };
@@ -135,6 +137,7 @@ export function registerFileChannels(): void {
     const started = Date.now();
     try {
       const file = await stageDocument(path);
+      await rememberWorkspacePath(file.path);
       await touchRecentFile(path);
       logApp("info", "file/open-path ok", { path, bytes: file.size, ms: Date.now() - started });
       return { status: "ok", file };
@@ -236,6 +239,7 @@ export function registerFileChannels(): void {
         return { status: "conflict", mtimeMs: current ?? 0 };
       }
       const mtimeMs = await writeFileAtomic(request.path, request.bytes);
+      await rememberWorkspacePath(request.path);
       await rememberThumbnail(request.path, mtimeMs, request.thumbnail);
       logApp("info", "file/save ok", { path: request.path, bytes: size, mtimeMs, ms: Date.now() - started });
       return { status: "ok", mtimeMs };
@@ -270,6 +274,7 @@ export function registerFileChannels(): void {
         return { status: "conflict", path: result.filePath, name: basename(result.filePath) };
       }
       const mtimeMs = await writeFileAtomic(result.filePath, request.bytes);
+      await rememberWorkspacePath(result.filePath);
       await touchRecentFile(result.filePath);
       await rememberThumbnail(result.filePath, mtimeMs, request.thumbnail);
       logApp("info", "file/save-as ok", {

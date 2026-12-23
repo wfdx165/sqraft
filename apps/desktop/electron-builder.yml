@@ -29,6 +29,16 @@ extraResources:
     to: licenses/LICENSES.chromium.html
   - from: build/third-party-licenses.txt
     to: licenses/third-party-licenses.txt
+  # PDF.js 文本提取需要的 CMap 与标准字体（unpdf 在打包后无法用 import.meta.resolve 找资源）
+  - from: node_modules/pdfjs-dist/cmaps
+    to: pdfjs/cmaps
+  - from: node_modules/pdfjs-dist/standard_fonts
+    to: pdfjs/standard_fonts
+  # PDF 解析依赖的许可文本（PDF.js Apache-2.0、unpdf MIT）
+  - from: node_modules/pdfjs-dist/LICENSE
+    to: licenses/pdfjs-dist-LICENSE
+  - from: node_modules/unpdf/LICENSE
+    to: licenses/unpdf-LICENSE
 # 项目没有原生模块：跳过 @electron/rebuild 的空转
 npmRebuild: false
 # 不再复用 node_modules 里已解压的 Electron（原 electronDist 提速项，ADR-0046）：

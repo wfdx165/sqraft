@@ -6,6 +6,7 @@ import type { AgentImageAttachment } from "./agent";
 import { conversationMap, conversationSupportsVision } from "./agent";
 import { MAX_AGENT_IMAGES, isAcceptedAgentImage, processAgentImage } from "./agent-images";
 import { sniffMime } from "./assets";
+import { aiAttachmentKindOf, isAiLegacyOfficeFile } from "../shared/ai-files";
 import { activeSession } from "./sessions";
 import { t } from "./i18n";
 import { showToast } from "./toast";
@@ -21,6 +22,35 @@ function normalizeBytes(input: unknown): Uint8Array | null {
   }
   if (Array.isArray(input)) return Uint8Array.from(input as number[]);
   return null;
+}
+
+export interface AgentInputFileGroups {
+  images: File[];
+  textFiles: File[];
+  documentFiles: File[];
+  legacyOffice: File[];
+  unsupported: File[];
+}
+
+/** 把附件按钮 / 拖入的文件拆成图片、文本、Word/PPT/PDF、旧版 Office 与不支持几类。 */
+export function classifyAgentInputFiles(files: File[]): AgentInputFileGroups {
+  const images: File[] = [];
+  const textFiles: File[] = [];
+  const documentFiles: File[] = [];
+  const legacyOffice: File[] = [];
+  const unsupported: File[] = [];
+  for (const file of files) {
+    if (isAcceptedAgentImage(file)) {
+      images.push(file);
+      continue;
+    }
+    const kind = aiAttachmentKindOf(file.name);
+    if (kind === "text") textFiles.push(file);
+    else if (kind) documentFiles.push(file);
+    else if (isAiLegacyOfficeFile(file.name)) legacyOffice.push(file);
+    else unsupported.push(file);
+  }
+  return { images, textFiles, documentFiles, legacyOffice, unsupported };
 }
 
 let attachmentSeq = 0;

@@ -93,5 +93,7 @@ export function toOpenAITools(): Array<{
 
 /** 供 MCP Server 使用的扁平清单（服务端在 apps/desktop/src/main/mcp 自实现，不引 SDK，见 ADR-0026）。 */
 export function toMCPManifest(): { name: string; description: string; inputSchema: Record<string, unknown> }[] {
-  return tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema }));
+  return tools
+    .filter((t) => !t.agentOnly)
+    .map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema }));
 }

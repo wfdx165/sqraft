@@ -31,8 +31,14 @@ import {
   type AiChatResult,
   type AiCustomProviderInput,
   type AiDiscoverModelsInput,
+  type AiExtractAttachmentInput,
+  type AiExtractAttachmentResult,
   type AiModelsResult,
   type AiState,
+  type AiWorkspaceListResult,
+  type AiWorkspaceReadInput,
+  type AiWorkspaceReadResult,
+  type AiWorkspaceWriteResult,
   type AiStreamEvent,
   type OpenFileResult,
   type OverwriteChoice,
@@ -149,6 +155,14 @@ const api: SqraftApi = {
       ipcRenderer.invoke(CHANNELS.aiDeleteProvider, providerId) as Promise<AiActionResult>,
     fetchModels: (input: AiDiscoverModelsInput) =>
       ipcRenderer.invoke(CHANNELS.aiFetchModels, input) as Promise<AiModelsResult>,
+    readWorkspaceFile: (input: AiWorkspaceReadInput) =>
+      ipcRenderer.invoke(CHANNELS.aiReadWorkspaceFile, input) as Promise<AiWorkspaceReadResult>,
+    listWorkspaceFiles: (root: string) =>
+      ipcRenderer.invoke(CHANNELS.aiListWorkspaceFiles, root) as Promise<AiWorkspaceListResult>,
+    writeDesignSpec: (root: string, content: string) =>
+      ipcRenderer.invoke(CHANNELS.aiWriteDesignSpec, root, content) as Promise<AiWorkspaceWriteResult>,
+    extractAttachment: (input: AiExtractAttachmentInput) =>
+      ipcRenderer.invoke(CHANNELS.aiExtractAttachment, input) as Promise<AiExtractAttachmentResult>,
     setModel: (model: string) => ipcRenderer.invoke(CHANNELS.aiSetModel, model) as Promise<AiState>,
     dismissNotice: () => ipcRenderer.invoke(CHANNELS.aiDismissNotice) as Promise<AiState>,
     chat: (request: AiChatRequest) => ipcRenderer.invoke(CHANNELS.aiChat, request) as Promise<AiChatResult>,
