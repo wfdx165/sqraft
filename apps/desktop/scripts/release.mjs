@@ -47,6 +47,7 @@ import {
   pickWinSetup,
   signingProblems,
 } from "./release-utils.mjs";
+import { pruneOldReleases } from "./prune-releases.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -62,6 +63,8 @@ const HELP = `用法：
   pnpm release --publish                    验收后直接发布
   pnpm release --win <路径>                  把 Windows 产出的安装器收进 release/ 再发版
   pnpm release --preflight                  只跑检查（不构建、不上传）
+  pnpm release:prune                        清理旧版本（最多保留最新 5 个，release、资产与 git tag 一起删）
+  pnpm release:prune --dry-run              只列出保留 / 将删除的版本
   pnpm publish:release                      把现有 draft 翻成正式发布
 
 版本号：手动改 apps/desktop/package.json；release 不接受版本参数。
@@ -71,7 +74,8 @@ const HELP = `用法：
 本地 git 分支 / tag / HEAD 不参与判断（build.json 里的 commit 仅作记录）。
 发行仓的 tag 由 gh release create 创建。
 平台：macOS 出 arm64 与 x64 两套包（本机构建）；Windows 出 x64 安装包（必须在 Windows 机器上构建）。
-版本策略：0.0.1 内部开发版；0.0.2 首个公开版；之后每次 patch。`;
+版本策略：0.0.1 内部开发版；0.0.2 首个公开版；之后每次 patch。
+旧版本清理：正式发布且 latest.json 生效后自动删除超出保留窗口的旧版本，最多保留 5 个非 draft release（含 pre-release）；清理失败只告警，可稍后跑 pnpm release:prune [--dry-run]。`;
 
 if (has("--help") || has("-h")) {
   console.log(HELP);
@@ -453,6 +457,28 @@ async function waitForLatest() {
   fail(`已发布，但 ${url} 还没更新到 ${version}；过几分钟用 curl 复查`);
 }
 
+/* ---------- 旧版本清理（最多保留 5 个） ---------- */
+
+/**
+ * 正式发布且 latest.json 生效后调用：删除超出保留窗口的旧版本。
+ * 清理失败只告警——新版本已经上线，不该让发版命令以失败退出（重跑 publish:release 也只会报"已经正式发布"）。
+ */
+function pruneOldReleasesAfterPublish() {
+  try {
+    const result = pruneOldReleases({ repo, cwd: repoRoot });
+    if (result.ok) return;
+    console.warn(`release: 旧版本清理未全部成功（${tag} 已发布，不影响使用），可稍后重跑 pnpm release:prune`);
+    if (result.error) console.warn(`  - ${result.error}`);
+    for (const item of result.failed) console.warn(`  - ${item.tag}: ${item.error}`);
+  } catch (error) {
+    console.warn(
+      `release: 旧版本清理失败（${tag} 已发布，不影响使用）：` +
+        `${error instanceof Error ? error.message : String(error)}`,
+    );
+    console.warn("release: 可稍后重跑 pnpm release:prune");
+  }
+}
+
 /* ---------- 主流程 ---------- */
 
 /** 一次把本地、产物、远端的问题全列出来：预检退出时用户只需要看一份清单。 */
@@ -508,6 +534,7 @@ if (publishDraft) {
 
   run("gh", ["release", "edit", tag, "--repo", repo, "--draft=false"]);
   await waitForLatest();
+  pruneOldReleasesAfterPublish();
   process.exit(0);
 }
 
@@ -591,6 +618,7 @@ if (missingAssets.length > 0) {
 if (publish) {
   run("gh", ["release", "edit", tag, "--repo", repo, "--draft=false"]);
   await waitForLatest();
+  pruneOldReleasesAfterPublish();
 } else {
   console.log(`release: 已创建 ${tag} 的 draft（4 个资产已核对）。`);
   console.log("release: 验收后执行 pnpm publish:release 正式发布");

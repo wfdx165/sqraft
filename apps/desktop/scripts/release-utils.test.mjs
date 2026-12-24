@@ -2,17 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   MACOS_BASELINE,
   MAC_ARCHES,
+  RELEASE_RETENTION_COUNT,
   archFromAppPath,
   compareVersions,
   macOutDirName,
   minOSProblems,
   normalizeMinOS,
   notaryCredentialSource,
+  parseReleaseTag,
   parseVerifyPackArgs,
   pickMacDmg,
   pickMacZip,
   pickWinSetup,
   planResumeArches,
+  selectReleasesToPrune,
   signingProblems,
 } from "./release-utils.mjs";
 
@@ -77,6 +80,84 @@ describe("版本比较", () => {
     expect(compareVersions("0.10.0", "0.9.0")).toBe(1);
     expect(compareVersions("v0.0.3", "0.0.3")).toBe(0);
     expect(compareVersions("0.0.2", "0.0.3")).toBe(-1);
+  });
+});
+
+describe("GitHub Release 保留窗口", () => {
+  const release = (tag_name, extra = {}) => ({ tag_name, draft: false, prerelease: false, ...extra });
+
+  it("默认保留 5 个", () => {
+    expect(RELEASE_RETENTION_COUNT).toBe(5);
+  });
+
+  it("只认 vX.Y.Z 形式的发行 tag", () => {
+    expect(parseReleaseTag("v0.1.6")).toEqual([0, 1, 6]);
+    expect(parseReleaseTag("v0.10.2")).toEqual([0, 10, 2]);
+    for (const tag of ["0.1.6", "v0.1", "v0.1.6-beta.1", "nightly", "", null, 123]) {
+      expect(parseReleaseTag(tag)).toBeNull();
+    }
+  });
+
+  it("按版本号数字降序保留最新 5 个，其余待删", () => {
+    const releases = [
+      release("v0.1.0"),
+      release("v0.9.0"),
+      release("v0.10.0"),
+      release("v0.2.0"),
+      release("v0.0.2"),
+      release("v0.1.3"),
+      release("v0.1.2"),
+    ];
+    const { kept, toDelete } = selectReleasesToPrune(releases);
+    expect(kept.map((item) => item.tag_name)).toEqual([
+      "v0.10.0",
+      "v0.9.0",
+      "v0.2.0",
+      "v0.1.3",
+      "v0.1.2",
+    ]);
+    expect(toDelete.map((item) => item.tag_name)).toEqual(["v0.1.0", "v0.0.2"]);
+  });
+
+  it("pre-release 计入保留窗口；draft 与异常 tag 不计数也不删", () => {
+    const releases = [
+      release("v0.1.6", { prerelease: true }),
+      release("v0.1.5"),
+      release("v0.1.4"),
+      release("v0.1.3"),
+      release("v0.1.2"),
+      release("v0.1.1"),
+      release("v0.1.7", { draft: true }),
+      release("nightly"),
+      { draft: false, tag_name: "v0.1" },
+    ];
+    const { kept, toDelete } = selectReleasesToPrune(releases);
+    expect(kept.map((item) => item.tag_name)).toEqual([
+      "v0.1.6",
+      "v0.1.5",
+      "v0.1.4",
+      "v0.1.3",
+      "v0.1.2",
+    ]);
+    expect(toDelete.map((item) => item.tag_name)).toEqual(["v0.1.1"]);
+  });
+
+  it("不足 / 刚好 5 个时不删", () => {
+    const four = ["v0.1.2", "v0.1.3", "v0.1.5", "v0.1.6"].map((tag) => release(tag));
+    const sortedFour = ["v0.1.6", "v0.1.5", "v0.1.3", "v0.1.2"].map((tag) => release(tag));
+    expect(selectReleasesToPrune(four)).toEqual({ kept: sortedFour, toDelete: [] });
+    const five = [...four, release("v0.1.4")];
+    const result = selectReleasesToPrune(five);
+    expect(result.toDelete).toEqual([]);
+    expect(result.kept).toHaveLength(5);
+    expect(result.kept.map((item) => item.tag_name)).toEqual([
+      "v0.1.6",
+      "v0.1.5",
+      "v0.1.4",
+      "v0.1.3",
+      "v0.1.2",
+    ]);
+    expect(selectReleasesToPrune([], 5)).toEqual({ kept: [], toDelete: [] });
   });
 });
 
