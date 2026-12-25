@@ -360,7 +360,6 @@ export interface CloseRequest {
  * 更新器阶段：`dev` / `unsupported` 都不发请求。
  * `available` = 只提示新版本、引导去下载页（Windows，或关闭了自动下载）。
  * `incompatible` = 新版本要求更高的 macOS；当前系统停在可用版本，不下载。
- * `waiting` = 已发现新版本，等窗口失焦后再开始自动下载。
  */
 export type UpdatePhase =
   | "dev"
@@ -370,7 +369,6 @@ export type UpdatePhase =
   | "up-to-date"
   | "available"
   | "incompatible"
-  | "waiting"
   | "downloading"
   | "ready"
   | "error";

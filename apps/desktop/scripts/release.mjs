@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   MAC_ARCHES,
+  classifyExistingRelease,
   compareVersions,
   macOutDirName,
   minOSProblems,
@@ -45,6 +46,7 @@ import {
   pickMacDmg,
   pickMacZip,
   pickWinSetup,
+  planResumeUploads,
   signingProblems,
 } from "./release-utils.mjs";
 import { pruneOldReleases } from "./prune-releases.mjs";
@@ -75,7 +77,8 @@ const HELP = `用法：
 发行仓的 tag 由 gh release create 创建。
 平台：macOS 出 arm64 与 x64 两套包（本机构建）；Windows 出 x64 安装包（必须在 Windows 机器上构建）。
 版本策略：0.0.1 内部开发版；0.0.2 首个公开版；之后每次 patch。
-旧版本清理：正式发布且 latest.json 生效后自动删除超出保留窗口的旧版本，最多保留 5 个非 draft release（含 pre-release）；清理失败只告警，可稍后跑 pnpm release:prune [--dry-run]。`;
+旧版本清理：正式发布且 latest.json 生效后自动删除超出保留窗口的旧版本，最多保留 5 个非 draft release（含 pre-release）；清理失败只告警，可稍后跑 pnpm release:prune [--dry-run]。
+重跑续传：同名 draft 已存在时不报错，复用 draft 更新说明并跳过已完整上传的资产；单文件上传失败自动重试 3 次（间隔 2s / 5s）。`;
 
 if (has("--help") || has("-h")) {
   console.log(HELP);
@@ -166,6 +169,42 @@ function run(command, commandArgs, options = {}) {
 
 function gh(commandArgs, options = {}) {
   return spawnSync("gh", commandArgs, { cwd: repoRoot, encoding: "utf8", ...options });
+}
+
+/** 单个资产上传：失败自动重试，间隔 2s / 5s，最多 3 次；成功返回 true。 */
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_RETRY_DELAY_MS = [2_000, 5_000];
+/** 单文件上传的硬上限：避免网络挂死后无限等待（gh 自身遇到长时间无数据也会退 408）。 */
+const UPLOAD_FILE_TIMEOUT_MS = 20 * 60_000;
+
+function sleep(ms) {
+  return new Promise((resolveWait) => setTimeout(resolveWait, ms));
+}
+
+async function uploadAssetWithRetry(file) {
+  const name = basename(file);
+  const args = ["release", "upload", tag, file, "--repo", repo, "--clobber"];
+  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+    console.log(`release: 上传 ${name}${attempt > 1 ? `（第 ${attempt}/${UPLOAD_ATTEMPTS} 次）` : ""} …`);
+    const result = spawnSync("gh", args, {
+      cwd: repoRoot,
+      stdio: "inherit",
+      timeout: UPLOAD_FILE_TIMEOUT_MS,
+    });
+    if (result.status === 0) return true;
+    const timedOut = result.error?.code === "ETIMEDOUT";
+    const reason = timedOut
+      ? `超过 ${UPLOAD_FILE_TIMEOUT_MS / 60_000} 分钟未完成`
+      : `exit ${result.status}`;
+    if (attempt < UPLOAD_ATTEMPTS) {
+      const delay = UPLOAD_RETRY_DELAY_MS[attempt - 1] ?? 5_000;
+      console.warn(`release: ${name} 上传失败（${reason}），${delay / 1000} 秒后重试…`);
+      await sleep(delay);
+    } else {
+      console.warn(`release: ${name} 上传失败（${reason}）`);
+    }
+  }
+  return false;
 }
 
 /* ---------- 预检 ---------- */
@@ -263,14 +302,21 @@ function remoteProblems({ tagCheck }) {
   if (tagCheck !== "skip") {
     // 必须用 `--json`：不带它时 gh 走"按 tag 取 release"，看不到 draft；
     // 而跳过预检后 gh release create 会撞在"tag 已存在"上，白跑一遍测试与校验。
-    const release = gh(["release", "view", tag, "--repo", repo, "--json", "tagName"]);
-    const exists = release.status === 0;
-    if (tagCheck === "absent" && exists) {
-      problems.push(
-        `release ${tag} 已存在；先改 apps/desktop/package.json 的 version，或删掉旧 release 与 tag`,
-      );
+    const release = gh(["release", "view", tag, "--repo", repo, "--json", "tagName,isDraft"]);
+    let isDraft = false;
+    if (release.status === 0) {
+      try {
+        isDraft = JSON.parse(release.stdout).isDraft === true;
+      } catch {
+        isDraft = false;
+      }
     }
-    if (tagCheck === "exists" && !exists) {
+    const existingKind = classifyExistingRelease({ exists: release.status === 0, isDraft });
+    if (tagCheck === "absent" && existingKind === "published") {
+      problems.push(`release ${tag} 已是正式发布；要发新版本请先改 apps/desktop/package.json 的 version`);
+    }
+    // 同名 draft 不报错：主流程会复用这个 draft 续传剩余资产。
+    if (tagCheck === "exists" && existingKind === "none") {
       problems.push(`找不到 release ${tag}，先跑 pnpm release 生成 draft`);
     }
   }
@@ -570,48 +616,79 @@ run("pnpm", ["test"]);
 // 5) 远端检查放在最后：避免本地问题还没修就先等 gh 超时
 report(remoteProblems({ tagCheck: "absent" }));
 
+// 5.5) 同名 draft 可能来自上次中断的上传：复用该 draft 续传，不重复 create
+const existingView = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets"]);
+let resumingDraft = false;
+let remoteAssets = [];
+if (existingView.status === 0) {
+  let info;
+  try {
+    info = JSON.parse(existingView.stdout);
+  } catch {
+    fail(`无法解析 ${tag} 的 release 信息`);
+  }
+  if (info.isDraft !== true) {
+    fail(`${tag} 已经是正式发布；要发新版本请先改 apps/desktop/package.json 的 version`);
+  }
+  resumingDraft = true;
+  remoteAssets = Array.isArray(info.assets) ? info.assets : [];
+  console.log(`release: 发现已有 draft ${tag}（远端 ${remoteAssets.length} 个资产），进入续传模式`);
+  run("gh", ["release", "edit", tag, "--repo", repo, "--notes-file", notesPath]);
+}
+
 const { manifestPath } = await writeManifest(artifacts);
 const uploads = [
   ...artifacts.mac.flatMap(({ dmg, zip }) => [join(releaseDir, dmg), join(releaseDir, zip)]),
   join(releaseDir, artifacts.exe),
   manifestPath,
 ];
+const expectedAssets = uploads.map((file) => ({
+  name: basename(file),
+  size: statSync(file).size,
+}));
 
-// 6) 先建 draft，再逐个上传：单文件失败能定位、能直接重试，不会留下"只有 latest.json"的半成品。
-run("gh", [
-  "release",
-  "create",
-  tag,
-  "--repo",
-  repo,
-  "--title",
-  `Sqraft ${version}`,
-  "--notes-file",
-  notesPath,
-  "--draft",
-]);
+// 6) 先建 draft（或复用已有 draft），再按续传计划逐个上传：
+//    已完整上传的资产跳过；单文件失败自动重试；仍失败就退出并保留 draft，下次重跑继续补传。
+if (!resumingDraft) {
+  run("gh", [
+    "release",
+    "create",
+    tag,
+    "--repo",
+    repo,
+    "--title",
+    `Sqraft ${version}`,
+    "--notes-file",
+    notesPath,
+    "--draft",
+  ]);
+}
 
-for (const file of uploads) {
-  console.log(`release: 上传 ${basename(file)} …`);
-  run("gh", ["release", "upload", tag, file, "--repo", repo, "--clobber"]);
+const uploadPaths = new Map(uploads.map((file) => [basename(file), file]));
+const { upload, skipped } = planResumeUploads(expectedAssets, resumingDraft ? remoteAssets : []);
+for (const name of skipped) console.log(`release: 跳过已上传 ${name}`);
+for (const name of upload) {
+  const file = uploadPaths.get(name);
+  if (!file) fail(`内部错误：找不到待上传文件 ${name}`);
+  const ok = await uploadAssetWithRetry(file);
+  if (!ok) {
+    fail(
+      `${name} 上传失败（已重试 ${UPLOAD_ATTEMPTS} 次）；draft 已保留，` +
+        "重跑 pnpm release 会跳过已完成的资产继续补传",
+    );
+  }
 }
 
 // 7) 上传后回读一次：gh 逐文件上传，任何一步失败都不该被"脚本退出码 0"掩盖。
 const view = gh(["release", "view", tag, "--repo", repo, "--json", "assets"]);
 if (view.status !== 0) fail(`读取 ${tag} 的资产失败：${(view.stderr ?? "").trim()}`);
-const uploaded = (JSON.parse(view.stdout).assets ?? []).map((asset) => asset.name);
-const expected = [
-  ...artifacts.mac.flatMap(({ dmg, zip }) => [dmg, zip]),
-  artifacts.exe,
-  "latest.json",
-];
-const missingAssets = expected.filter((name) => !uploaded.includes(name));
-if (missingAssets.length > 0) {
+const uploadedAssets = JSON.parse(view.stdout).assets ?? [];
+const remaining = planResumeUploads(expectedAssets, uploadedAssets);
+if (remaining.upload.length > 0) {
   fail(
-    `draft 里缺少资产：${missingAssets.join("、")}\n` +
-      "  单独重试（不用重新构建）：\n" +
-      `  gh release upload ${tag} ${missingAssets.map((name) => join("apps/desktop/release", name)).join(" ")} --repo ${repo} --clobber\n` +
-      "  补传后执行 pnpm publish:release",
+    `draft 里缺少或未完整的资产：${remaining.upload.join("、")}\n` +
+      "  重跑 pnpm release 会自动补传（已完成的资产会跳过）；也可以手动：\n" +
+      `  gh release upload ${tag} ${remaining.upload.map((name) => join("apps/desktop/release", name)).join(" ")} --repo ${repo} --clobber`,
   );
 }
 
@@ -620,6 +697,6 @@ if (publish) {
   await waitForLatest();
   pruneOldReleasesAfterPublish();
 } else {
-  console.log(`release: 已创建 ${tag} 的 draft（4 个资产已核对）。`);
+  console.log(`release: 已核对 ${tag} 的 draft（${uploads.length} 个资产齐全）。`);
   console.log("release: 验收后执行 pnpm publish:release 正式发布");
 }

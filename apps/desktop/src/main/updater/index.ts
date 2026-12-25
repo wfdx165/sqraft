@@ -50,8 +50,6 @@ const allowLocalHttp = (): boolean => !app.isPackaged;
 const CHECK_DELAY_MS = 5_000;
 /** 系统唤醒后补查的延迟：等网络栈与代理恢复，别在刚醒来的瞬间就超时 */
 const RESUME_DELAY_MS = 30_000;
-/** 自动下载前最多等窗口失焦这么久；等不到就直接下 */
-const IDLE_BEFORE_DOWNLOAD_MS = 30 * 60_000;
 
 /** 这次检查是谁触发的：日志里要能区分，不然"14:19 那次是谁查的"只能靠猜 */
 export type CheckCause = "manual" | "startup" | "poll" | "resume";
@@ -190,31 +188,6 @@ async function downloadUpdate(version: string, asset: UpdateAsset): Promise<void
   scheduleReminder();
 }
 
-/**
- * 自动下载前等窗口失焦：不抢用户正在用的带宽；最多等 30 分钟。
- * 手动检查不走这里——用户明确要求下载，立刻开始。
- */
-async function waitForIdle(): Promise<void> {
-  const focused = BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && window.isFocused());
-  if (!focused) return;
-  // 只有真的需要等时才把状态切成 waiting，避免"一闪而过"
-  publish({ phase: "waiting", progress: 0 });
-  logApp("info", "update: download deferred until idle");
-  await new Promise<void>((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const finish = (): void => {
-      app.off("browser-window-blur", finish);
-      app.off("window-all-closed", finish);
-      if (timer) clearTimeout(timer);
-      resolve();
-    };
-    timer = setTimeout(finish, IDLE_BEFORE_DOWNLOAD_MS);
-    app.on("browser-window-blur", finish);
-    // 关掉所有窗口（macOS 应用不退）也算"不在操作"
-    app.on("window-all-closed", finish);
-  });
-}
-
 async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState> {
   const started = Date.now();
   // 轮询对齐用：失败不写 lastCheckAt，但下一次尝试也不能立刻重来
@@ -300,15 +273,7 @@ async function runCheck(manual: boolean, cause: CheckCause): Promise<UpdateState
       cause,
     });
     publish({ latestVersion: plan.version, notes: plan.notes, publishedAt: plan.publishedAt, minOS: plan.minOS });
-    // 自动下载等窗口失焦再开始：别在用户正在操作时抢带宽（手动检查直接下）
-    if (cause !== "manual") {
-      await waitForIdle();
-      // 等待期间关掉了自动下载：改回"只提示"，等下次检查再决定
-      if (!state.autoDownload) {
-        logApp("info", "update: auto download cancelled", { version: plan.version });
-        return publish({ phase: "available" });
-      }
-    }
+    // 发现新版本直接后台下载，不再等待窗口失焦；autoDownload=false 与只提示平台在 plan 阶段已走 available
     await downloadUpdate(plan.version, plan.asset);
     logApp("info", "update: ready", { version: plan.version, cause, ms: Date.now() - started });
     return state;

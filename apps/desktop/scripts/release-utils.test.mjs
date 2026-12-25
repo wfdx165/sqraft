@@ -4,6 +4,7 @@ import {
   MAC_ARCHES,
   RELEASE_RETENTION_COUNT,
   archFromAppPath,
+  classifyExistingRelease,
   compareVersions,
   macOutDirName,
   minOSProblems,
@@ -15,6 +16,7 @@ import {
   pickMacZip,
   pickWinSetup,
   planResumeArches,
+  planResumeUploads,
   selectReleasesToPrune,
   signingProblems,
 } from "./release-utils.mjs";
@@ -158,6 +160,54 @@ describe("GitHub Release 保留窗口", () => {
       "v0.1.2",
     ]);
     expect(selectReleasesToPrune([], 5)).toEqual({ kept: [], toDelete: [] });
+  });
+});
+
+describe("同名 release 续传", () => {
+  it("分类：不存在 / draft / 已正式发布", () => {
+    expect(classifyExistingRelease(null)).toBe("none");
+    expect(classifyExistingRelease({ exists: false })).toBe("none");
+    expect(classifyExistingRelease({ exists: true, isDraft: true })).toBe("draft");
+    expect(classifyExistingRelease({ exists: true, isDraft: false })).toBe("published");
+    expect(classifyExistingRelease({ exists: true })).toBe("published");
+  });
+
+  it("跳过已完整上传的资产，只补传缺失 / 大小不符 / 未完成的", () => {
+    const expected = [
+      { name: "a.dmg", size: 100 },
+      { name: "b.zip", size: 200 },
+      { name: "c.exe", size: 300 },
+      { name: "latest.json", size: 10 },
+      { name: "d.dmg", size: 400 },
+    ];
+    const remote = [
+      { name: "a.dmg", size: 100, state: "uploaded" },
+      { name: "b.zip", size: 199, state: "uploaded" },
+      { name: "c.exe", size: 300, state: "starter" },
+      { name: "latest.json", size: 10 },
+    ];
+    const { upload, skipped } = planResumeUploads(expected, remote);
+    expect(skipped).toEqual(["a.dmg", "latest.json"]);
+    expect(upload).toEqual(["b.zip", "c.exe", "d.dmg"]);
+  });
+
+  it("支持按 sha256 判断，名称字符串按存在且 uploaded 判断", () => {
+    const expected = [
+      { name: "a.zip", size: 10, sha256: "aa" },
+      { name: "b.zip", size: 10, sha256: "bb" },
+      "c.txt",
+    ];
+    const remote = [
+      { name: "a.zip", size: 10, state: "uploaded", digest: "sha256:aa" },
+      { name: "b.zip", size: 10, state: "uploaded", digest: "sha256:cc" },
+      { name: "c.txt", state: "uploaded" },
+    ];
+    expect(planResumeUploads(expected, remote)).toEqual({ upload: ["b.zip"], skipped: ["a.zip", "c.txt"] });
+  });
+
+  it("空输入与远端缺失全部返回待传", () => {
+    expect(planResumeUploads([], [{ name: "x" }])).toEqual({ upload: [], skipped: [] });
+    expect(planResumeUploads([{ name: "x", size: 1 }], [])).toEqual({ upload: ["x"], skipped: [] });
   });
 });
 
