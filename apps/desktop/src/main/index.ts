@@ -9,6 +9,7 @@ import { registerImageCacheChannels } from "./image-cache";
 import { initProxy, registerNetworkChannels } from "./net/proxy";
 import { registerMcpChannels, shutdownMcp } from "./mcp";
 import { initAi, registerAiChannels, shutdownAi } from "./ai/service";
+import { registerAgentNotifyChannels } from "./agent-notify";
 import { acceptOpen, handleProtocolUrl, initAccount, registerAccountChannels, shutdownAccount } from "./account";
 import { logApp } from "./mcp/log";
 import { removeStaleCliLink } from "./mcp/setup";
@@ -20,6 +21,8 @@ import { initUpdater, installOnQuit, registerUpdateChannels, scheduleAutoCheck }
 import { restoreBounds } from "./window-state";
 
 app.setName("Sqraft");
+// Windows 系统通知要求 AppUserModelId 与安装器快捷方式（electron-builder appId）一致
+if (process.platform === "win32") app.setAppUserModelId("com.yjsoft.sqraft");
 // 自定义协议的权限声明必须早于 app ready
 registerDocSchemePrivileges();
 
@@ -249,6 +252,7 @@ app.whenReady().then(async () => {
   registerImageCacheChannels();
   registerNetworkChannels();
   registerAiChannels();
+  registerAgentNotifyChannels();
   registerCloseChannels();
   registerMenuChannels();
   registerMcpChannels();

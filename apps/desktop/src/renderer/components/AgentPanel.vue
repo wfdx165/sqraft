@@ -31,6 +31,7 @@ import {
   setAgentPanelSize,
 } from "../agent-panel-size";
 import { hasPendingAttachments, isParsingAttachments, workspaceRootForTab } from "../agent-files";
+import { clearAgentUnread } from "../agent-notify";
 import { panelWidths, panelsUi, setAgentPanelOpen } from "../focus";
 import { activeSession, docTabs, isDocActive } from "../sessions";
 import { openSettings } from "../settings";
@@ -87,6 +88,51 @@ const draftPlaceholder = computed(() =>
 
 const messagesEl = ref<HTMLElement | null>(null);
 const composerRef = ref<InstanceType<typeof AgentComposer> | null>(null);
+const SCROLL_BOTTOM_THRESHOLD = 40;
+const atBottom = ref(true);
+const hasNewBelow = ref(false);
+const showScrollButton = computed(() => !atBottom.value);
+let smoothScrolling = false;
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= SCROLL_BOTTOM_THRESHOLD;
+}
+
+function scrollToBottomInstant(): void {
+  const el = messagesEl.value;
+  if (el) el.scrollTop = el.scrollHeight;
+  atBottom.value = true;
+  hasNewBelow.value = false;
+  smoothScrolling = false;
+}
+
+function onMessagesScroll(): void {
+  const el = messagesEl.value;
+  if (!el) return;
+  const near = isNearBottom(el);
+  if (smoothScrolling && !near) return;
+  smoothScrolling = false;
+  atBottom.value = near;
+  if (near) hasNewBelow.value = false;
+}
+
+function scrollToBottomSmooth(): void {
+  const el = messagesEl.value;
+  if (!el) return;
+  smoothScrolling = true;
+  const top = el.scrollHeight;
+  try {
+    el.scrollTo({ top, behavior: "smooth" });
+  } catch {
+    el.scrollTop = top;
+  }
+  atBottom.value = true;
+  hasNewBelow.value = false;
+}
+
+function clearViewedUnread(): void {
+  if (panelsUi.agent && isDocActive()) clearAgentUnread(tabId.value);
+}
 
 const viewport = ref({
   width: typeof window === "undefined" ? 1280 : window.innerWidth,
@@ -203,10 +249,15 @@ function startResize(event: PointerEvent): void {
   window.addEventListener("pointerup", endResize, { once: true });
 }
 
-onMounted(() => window.addEventListener("resize", onWindowResize));
+onMounted(() => {
+  window.addEventListener("resize", onWindowResize);
+  window.addEventListener("focus", clearViewedUnread);
+  void nextTick(scrollToBottomInstant);
+});
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onWindowResize);
+  window.removeEventListener("focus", clearViewedUnread);
   window.removeEventListener("pointermove", onDragMove);
   window.removeEventListener("pointerup", endDrag);
   window.removeEventListener("pointermove", onResizeMove);
@@ -233,6 +284,22 @@ watch(
 );
 
 watch(
+  [tabId, () => conv.value],
+  () => {
+    atBottom.value = true;
+    hasNewBelow.value = false;
+    smoothScrolling = false;
+    void nextTick(scrollToBottomInstant);
+  },
+);
+
+watch(
+  [tabId, () => panelsUi.agent],
+  () => clearViewedUnread(),
+  { immediate: true },
+);
+
+watch(
   () => {
     const c = conv.value;
     if (!c) return "";
@@ -246,7 +313,12 @@ watch(
   () => {
     void nextTick(() => {
       const el = messagesEl.value;
-      if (el) el.scrollTop = el.scrollHeight;
+      if (!el) return;
+      if (atBottom.value) {
+        el.scrollTop = el.scrollHeight;
+      } else if (!smoothScrolling) {
+        hasNewBelow.value = true;
+      }
     });
   },
 );
@@ -291,6 +363,9 @@ async function send(): Promise<void> {
   if (!canSend.value) return;
   const text = c.draft;
   const attachments = c.attachments;
+  atBottom.value = true;
+  hasNewBelow.value = false;
+  void nextTick(scrollToBottomInstant);
   await sendAgentMessage(c.tabId, text, attachments);
   focusComposer();
 }
@@ -306,6 +381,9 @@ async function generateDesignSpec(): Promise<void> {
     showToast(t("ai.input.saveFirstForDesign"), "error");
     return;
   }
+  atBottom.value = true;
+  hasNewBelow.value = false;
+  void nextTick(scrollToBottomInstant);
   await sendAgentMessage(c.tabId, t("ai.design.prompt"));
   focusComposer();
 }
@@ -402,7 +480,8 @@ function useExample(text: string): void {
       <button type="button" @click="dismissNotice">{{ t("ai.notice.dismiss") }}</button>
     </div>
 
-    <div ref="messagesEl" class="messages">
+    <div class="messages-wrap">
+      <div ref="messagesEl" class="messages" @scroll="onMessagesScroll">
       <div v-if="!aiUi.loaded" class="empty-state">{{ t("ai.loading") }}</div>
 
       <div v-else-if="!configured" class="empty-state">
@@ -452,6 +531,18 @@ function useExample(text: string): void {
           @continue="resume"
         />
       </template>
+      </div>
+      <button
+        v-if="showScrollButton"
+        class="scroll-bottom"
+        type="button"
+        :aria-label="hasNewBelow ? t('ai.scrollBottomNew') : t('ai.scrollBottom')"
+        :title="hasNewBelow ? t('ai.scrollBottomNew') : t('ai.scrollBottom')"
+        @click="scrollToBottomSmooth"
+      >
+        <Icon name="arrow-down" :size="14" />
+        <span v-if="hasNewBelow" class="scroll-dot" aria-hidden="true"></span>
+      </button>
     </div>
 
     <AgentComposer

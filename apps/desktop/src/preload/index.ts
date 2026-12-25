@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   CHANNELS,
+  type AgentNotifyPayload,
   type AppInfo,
   type AppLogLevel,
   type CloseRequest,
@@ -147,6 +148,8 @@ const api: SqraftApi = {
       ipcRenderer.invoke(CHANNELS.aiTest, providerId, apiKey) as Promise<AiActionResult>,
     clearKey: (providerId: string) =>
       ipcRenderer.invoke(CHANNELS.aiClearKey, providerId) as Promise<AiActionResult>,
+    copyKey: (providerId: string) =>
+      ipcRenderer.invoke(CHANNELS.aiCopyKey, providerId) as Promise<AiActionResult>,
     setProviderEnabled: (providerId: string, enabled: boolean) =>
       ipcRenderer.invoke(CHANNELS.aiSetProviderEnabled, providerId, enabled) as Promise<AiActionResult>,
     saveCustom: (input: AiCustomProviderInput) =>
@@ -224,6 +227,13 @@ const api: SqraftApi = {
     },
     showLicenses: () => ipcRenderer.invoke(CHANNELS.appShowLicenses) as Promise<void>,
     copyText: (text: string) => ipcRenderer.send(CHANNELS.appCopyText, text),
+    notifyAgent: (payload: AgentNotifyPayload) =>
+      ipcRenderer.invoke(CHANNELS.appAgentNotify, payload) as Promise<boolean>,
+    onAgentNotificationClick: (handler: (tabId: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, tabId: string) => handler(tabId);
+      ipcRenderer.on(CHANNELS.appAgentNotifyClick, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.appAgentNotifyClick, listener);
+    },
     readClipboardImage: () => ipcRenderer.invoke(CHANNELS.appClipboardImage) as Promise<Uint8Array | null>,
     fetchImage: (url: string, options?: { force?: boolean }) =>
       ipcRenderer.invoke(CHANNELS.appFetchImage, url, options) as Promise<FetchImageResult>,

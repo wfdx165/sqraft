@@ -11,6 +11,7 @@ import { activateTab, ui } from "../store";
 import { togglePanel, togglePanels } from "../focus";
 import { docTabs, moveTab, sessionState, type TabSession } from "../sessions";
 import { conversationMap } from "../agent";
+import { agentNotifyUi } from "../agent-notify";
 import { keyLabel, registerShortcuts, runAction } from "../shortcuts";
 import { tabLabel } from "../tab-label";
 import { openContextMenu, type ContextMenuItem } from "../context-menu";
@@ -56,6 +57,7 @@ const agentRunning = computed(() =>
 function tabRunning(tab: TabSession): boolean {
   return tab.kind === "doc" && conversationMap[tab.id]?.running === true;
 }
+const agentUnread = computed(() => Object.keys(agentNotifyUi.unread).length > 0);
 const savedTip = computed(() => {
   const where = fileState.path ?? t("toolbar.notSaved");
   return fileState.dirty ? t("toolbar.unsavedWhere", { where }) : where;
@@ -340,6 +342,7 @@ onBeforeUnmount(() => {
       >
         <Icon name="sparkles" />
         <span v-if="agentRunning" class="agent-run-dot" />
+        <span v-if="agentUnread" class="agent-done-dot" />
       </button>
       <button
         class="icon theme-toggle"
@@ -615,6 +618,17 @@ onBeforeUnmount(() => {
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--surface-strong);
   animation: agentRunPulse 1.2s ease-in-out infinite;
+}
+
+.agent-done-dot {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 2px var(--surface-strong);
 }
 
 @keyframes agentRunPulse {

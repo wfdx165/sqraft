@@ -6,7 +6,7 @@
  * - 官方供应商固定官方 Base URL 与域名策略；自定义供应商允许任意 http/https Base URL；
  * - 日志只记元数据（供应商 / 模型名 / 耗时 / tokens / 工具数 / 错误码），绝不记正文、Key、图片。
  */
-import { app, BrowserWindow, ipcMain, safeStorage } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, safeStorage } from "electron";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
@@ -782,6 +782,18 @@ async function handleDeleteProvider(rawProviderId: unknown): Promise<AiActionRes
   return result(true, { providerId });
 }
 
+function handleCopyKey(rawProviderId: unknown): AiActionResult {
+  const providerId = typeof rawProviderId === "string" ? rawProviderId.trim() : "";
+  const existing = runtime.get(providerId);
+  const def = officialProviderDef(providerId);
+  if (!providerId || (!existing && !def)) return result(false, { code: "badRequest", detail: "unknown provider" });
+  if (!existing?.key) return result(false, { code: "notConfigured", providerId });
+  // 明文只在主进程里进剪贴板，不返回渲染层；日志只记供应商 id
+  clipboard.writeText(existing.key);
+  logApp("info", "ai/copy-key ok", { providerId });
+  return result(true, { providerId });
+}
+
 async function handleClearKey(rawProviderId: unknown): Promise<AiActionResult> {
   const providerId = typeof rawProviderId === "string" ? rawProviderId.trim() : "";
   const existing = runtime.get(providerId);
@@ -1011,6 +1023,7 @@ export function registerAiChannels(): void {
     handleDeleteProvider(providerId),
   );
   ipcMain.handle(CHANNELS.aiClearKey, (_event, providerId: unknown) => handleClearKey(providerId));
+  ipcMain.handle(CHANNELS.aiCopyKey, (_event, providerId: unknown) => handleCopyKey(providerId));
   ipcMain.handle(CHANNELS.aiSetProviderEnabled, (_event, providerId: unknown, enabled: unknown) =>
     handleSetProviderEnabled(providerId, enabled),
   );

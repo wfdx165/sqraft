@@ -23,18 +23,20 @@ import ContextMenu from "./components/ContextMenu.vue";
 import Toast from "./components/Toast.vue";
 import TokenPicker from "./components/TokenPicker.vue";
 import ShortcutsOverlay from "./components/ShortcutsOverlay.vue";
-import { docStore, exportMatrixUi, exportPptxUi, hooks, ui } from "./store";
+import { activateTab, docStore, exportMatrixUi, exportPptxUi, hooks, ui } from "./store";
 import AgentPanel from "./components/AgentPanel.vue";
 import {
+  ensureConversation,
   installAgent,
   syncAgentSettings,
   toggleAgentPanelAction,
 } from "./agent";
+import { clearAgentUnread } from "./agent-notify";
 import { accountGate, accountLocked, accountReadOnly, accountSignedIn, accountUi, installAccount, installAccountTransitions } from "./account";
 import type { AccountEndReason } from "../shared/ipc";
 import { showToast } from "./toast";
 import { bindingRev, installShortcuts, keyOf, registerShortcuts, runAction, type ActionId } from "./shortcuts";
-import { docTabs } from "./sessions";
+import { docTabs, findTab } from "./sessions";
 import { openSettings, settingsUi } from "./settings";
 import {
   closeAllDocuments,
@@ -63,6 +65,7 @@ import { menuStateOf } from "./menu-state";
 import {
   panelWidths,
   persistPanelWidths,
+  setAgentPanelOpen,
   setPanelWidth,
   togglePanel,
   togglePanels,
@@ -191,6 +194,7 @@ let uninstallClientsSync = () => {};
 let uninstallAccount = () => {};
 let uninstallAccountTransitions = () => {};
 let uninstallAgent = () => {};
+let uninstallAgentNotify = () => {};
 
 /** 主进程要切换账号状态：先保存 / 关闭文档；返回 false 表示用户取消。 */
 async function handleAccountEnd(_reason: AccountEndReason): Promise<boolean> {
@@ -205,6 +209,14 @@ onMounted(() => {
   installFileSession();
   installMcpHost();
   uninstallAgent = installAgent();
+  uninstallAgentNotify = window.sqraft.app.onAgentNotificationClick((tabId) => {
+    if (!findTab(tabId)) return;
+    activateTab(tabId);
+    setAgentPanelOpen(true);
+    ensureConversation(tabId);
+    clearAgentUnread(tabId);
+    void syncAgentSettings();
+  });
   void syncAgentSettings();
   void loadAgentCursorPref();
   uninstallClientsSync = installMcpClientsSync();
@@ -323,6 +335,7 @@ onBeforeUnmount(() => {
   uninstallAccount();
   uninstallAccountTransitions();
   uninstallAgent();
+  uninstallAgentNotify();
 });
 
 /** 进入只读时：脏文档允许一次「保存并关闭」，之后可以只读打开。 */

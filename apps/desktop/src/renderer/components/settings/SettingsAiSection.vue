@@ -18,7 +18,6 @@ const DEFAULT_OUTPUT = 8_192;
 
 const selectedId = ref("opencode-go");
 const apiKey = ref("");
-const showKey = ref(false);
 const saving = ref(false);
 const testing = ref(false);
 const clearing = ref(false);
@@ -109,7 +108,6 @@ function cloneModels(models: AiCustomModelConfig[]): AiCustomModelConfig[] {
 
 function syncForms(): void {
   apiKey.value = "";
-  showKey.value = false;
   setOfficialMessage("", false);
   setCustomMessage("", false);
   confirmDelete.value = false;
@@ -215,6 +213,21 @@ async function testOfficial(): Promise<void> {
     setOfficialMessage(error instanceof Error ? error.message : String(error), true);
   } finally {
     testing.value = false;
+  }
+}
+
+async function copySavedKey(): Promise<void> {
+  const provider = selected.value;
+  if (!provider || !provider.keyMask) return;
+  try {
+    const result = await window.sqraft.ai.copyKey(provider.id);
+    if (!result.ok) {
+      showToast(t("ai.settings.copyFailed"), "error");
+      return;
+    }
+    showToast(t("common.copied"));
+  } catch {
+    showToast(t("ai.settings.copyFailed"), "error");
   }
 }
 
@@ -497,13 +510,13 @@ async function toggleProvider(provider: AiProviderState): Promise<void> {
           <input
             v-model="apiKey"
             class="input"
-            :type="showKey ? 'text' : 'password'"
+            type="password"
             :placeholder="keyPlaceholder"
             autocomplete="off"
             spellcheck="false"
           />
-          <button class="action" type="button" @click="showKey = !showKey">
-            {{ showKey ? t("ai.settings.hide") : t("ai.settings.show") }}
+          <button class="action" type="button" :disabled="!hasKey || busy" @click="copySavedKey">
+            {{ t("ai.action.copy") }}
           </button>
         </div>
         <p class="hint">{{ t("ai.settings.keyHint") }}</p>
@@ -560,13 +573,13 @@ async function toggleProvider(provider: AiProviderState): Promise<void> {
             <input
               v-model="customKey"
               class="input"
-              :type="showKey ? 'text' : 'password'"
+              type="password"
               :placeholder="keyPlaceholder"
               autocomplete="off"
               spellcheck="false"
             />
-            <button class="action" type="button" @click="showKey = !showKey">
-              {{ showKey ? t("ai.settings.hide") : t("ai.settings.show") }}
+            <button class="action" type="button" :disabled="!hasKey || customBusy" @click="copySavedKey">
+              {{ t("ai.action.copy") }}
             </button>
           </div>
           <p class="hint">{{ t("ai.settings.keyOptionalHint") }}</p>

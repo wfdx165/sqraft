@@ -197,6 +197,14 @@ export interface AccountActionResult {
   snapshot: AccountSnapshot;
 }
 
+/** 内置 Agent 完成时的系统桌面通知载荷（标题/正文由渲染层按当前语言生成） */
+export interface AgentNotifyPayload {
+  /** 点击通知后要回到的文档标签 id */
+  tabId: string;
+  title: string;
+  body: string;
+}
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -784,6 +792,8 @@ export interface SqraftApi {
     test(providerId: string, apiKey?: string): Promise<AiActionResult>;
     /** 清除指定供应商的 Key、模型列表并停止该供应商运行中的请求；保留自定义供应商配置 */
     clearKey(providerId: string): Promise<AiActionResult>;
+    /** 把已保存的供应商 Key 解密后直接写入系统剪贴板（明文不返回渲染层） */
+    copyKey(providerId: string): Promise<AiActionResult>;
     /** 启用 / 禁用指定供应商（禁用保留全部配置与缓存，只是不参与 Agent 模型列表） */
     setProviderEnabled(providerId: string, enabled: boolean): Promise<AiActionResult>;
     /** 保存或新建自定义供应商（名称、Base URL、可选 Key、模型与能力） */
@@ -871,6 +881,10 @@ export interface SqraftApi {
     showLicenses(): Promise<void>;
     /** 写系统剪贴板（渲染层不需要剪贴板权限） */
     copyText(text: string): void;
+    /** 显示系统桌面通知（内置 Agent 完成且窗口未聚焦时）；返回是否成功显示 */
+    notifyAgent(payload: AgentNotifyPayload): Promise<boolean>;
+    /** 用户点击 Agent 系统通知：主进程要求切到对应标签并展开 Agent 面板 */
+    onAgentNotificationClick(handler: (tabId: string) => void): () => void;
     /**
      * 读剪贴板里的图片字节（没有图返回 null）；渲染层拿不到剪贴板权限。
      * 不返回 mime：真实格式由渲染层按 magic bytes 判定（扩展名/声明都不可信）。
@@ -943,6 +957,8 @@ export const CHANNELS = {
   mcpClientsReplace: "mcp:clients:replace",
   mcpClientsSynced: "mcp:clients:synced",
   appCopyText: "app:copy-text",
+  appAgentNotify: "app:agent-notify",
+  appAgentNotifyClick: "app:agent-notify-click",
   appRunCommand: "app:run-command",
   appFetchImage: "app:fetch-image",
   appClearImageCache: "app:clear-image-cache",
@@ -973,6 +989,7 @@ export const CHANNELS = {
   aiSaveKey: "ai:save-key",
   aiTest: "ai:test",
   aiClearKey: "ai:clear-key",
+  aiCopyKey: "ai:copy-key",
   aiSaveCustom: "ai:save-custom",
   aiDeleteProvider: "ai:delete-provider",
   aiFetchModels: "ai:fetch-models",

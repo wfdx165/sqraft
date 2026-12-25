@@ -15,8 +15,16 @@ import type {
   AiToolCall,
   AiToolDefinition,
 } from "../shared/ipc";
-import { activeSession, docTabs, type TabSession } from "./sessions";
+import { activeSession, docTabs, findTab, type TabSession } from "./sessions";
 import { panelsUi, setAgentPanelOpen } from "./focus";
+import {
+  clearAgentUnread,
+  markAgentUnread,
+  shouldNotifyCompletion,
+  summarizeAssistantReply,
+  type AgentCompletionKind,
+} from "./agent-notify";
+import { showToast } from "./toast";
 import { t } from "./i18n";
 import type { MessageKey } from "../shared/i18n";
 import { runBuiltInAgentTool } from "./mcp-host";
@@ -261,6 +269,7 @@ function disposeConversation(tabId: string): void {
   }
   histories.delete(tabId);
   clearAgentFiles(tabId);
+  clearAgentUnread(tabId);
   delete conversationMap[tabId];
 }
 
@@ -283,6 +292,7 @@ export function newConversationForTab(tabId: string): void {
   const modelId = current?.modelId ?? aiUi.state?.selectedModel ?? null;
   histories.set(tabId, []);
   clearAgentFiles(tabId);
+  clearAgentUnread(tabId);
   conversationMap[tabId] = newConversation(tabId, modelId);
   void refreshDesignSpec(tabId);
 }
@@ -980,6 +990,49 @@ async function consumeQueue(conv: AgentConversation, session: TabSession): Promi
   }
 }
 
+function windowHasFocus(): boolean {
+  return typeof document === "undefined" || typeof document.hasFocus !== "function"
+    ? true
+    : document.hasFocus();
+}
+
+function lastAssistantText(conv: AgentConversation): string {
+  for (let index = conv.turns.length - 1; index >= 0; index -= 1) {
+    const turn = conv.turns[index]!;
+    if (turn.role === "assistant" && turn.text.trim()) return turn.text;
+  }
+  return "";
+}
+
+/** 队列全部跑完 / 出错收尾后：仅当结果不可见时提醒（应用内 toast + 顶栏完成点；窗口失焦时再发系统通知）。 */
+function notifyAgentCompletion(conv: AgentConversation, kind: AgentCompletionKind): void {
+  const session = findTab(conv.tabId);
+  if (!session || session.kind !== "doc") return;
+  const focused = windowHasFocus();
+  const visible = {
+    activeTabId: activeSession().id,
+    panelOpen: panelsUi.agent,
+    windowFocused: focused,
+  };
+  if (!shouldNotifyCompletion(conv.tabId, visible)) return;
+  const name = tabLabel(session);
+  const isError = kind === "error";
+  markAgentUnread(conv.tabId, kind);
+  showToast(t(isError ? "ai.notify.error" : "ai.notify.done", { name }), isError ? "error" : "info");
+  if (focused) return;
+  const title = t(isError ? "ai.notify.titleError" : "ai.notify.titleDone");
+  const detail = isError ? aiErrorMessage(conv.error) : summarizeAssistantReply(lastAssistantText(conv));
+  const body = detail ? `${name} — ${detail}` : name;
+  const notify = window.sqraft.app?.notifyAgent;
+  if (typeof notify === "function") {
+    try {
+      void notify.call(window.sqraft.app, { tabId: conv.tabId, title, body }).catch(() => undefined);
+    } catch {
+      /* 通知失败不影响已完成的结果 */
+    }
+  }
+}
+
 /** 每轮运行结束后的统一收口：正常完成续跑队列，出错暂停队列，用户停止则清空队列并停在已停止。 */
 async function afterRun(conv: AgentConversation, session: TabSession, outcome: AgentRunOutcome): Promise<void> {
   if (conversationMap[conv.tabId] !== conv) return;
@@ -990,10 +1043,14 @@ async function afterRun(conv: AgentConversation, session: TabSession, outcome: A
   }
   if (outcome === "error") {
     conv.queuePaused = conv.queue.length > 0;
+    notifyAgentCompletion(conv, "error");
     return;
   }
   conv.queuePaused = false;
   await consumeQueue(conv, session);
+  if (conversationMap[conv.tabId] !== conv) return;
+  if (conv.status === "idle") notifyAgentCompletion(conv, "done");
+  else if (conv.status === "error") notifyAgentCompletion(conv, "error");
 }
 
 export async function sendAgentMessage(tabId: string, rawText: string, images: AgentImageAttachment[] = []): Promise<boolean> {

@@ -9,16 +9,18 @@ const hoisted = vi.hoisted(() => {
   const listModels = vi.fn();
   const fetchModelsDevCatalogs = vi.fn();
   const streamChat = vi.fn();
+  const clipboardWriteText = vi.fn();
   const state = {
     dir: "",
     cryptoAvailable: true,
     windows: [] as Array<{ isDestroyed: () => boolean; webContents: { send: ReturnType<typeof vi.fn>; isDestroyed: () => boolean } }>,
   };
-  return { handlers, listeners, listModels, fetchModelsDevCatalogs, streamChat, state };
+  return { handlers, listeners, listModels, fetchModelsDevCatalogs, streamChat, state, clipboardWriteText };
 });
 
 vi.mock("electron", () => ({
   net: {},
+  clipboard: { writeText: hoisted.clipboardWriteText },
   app: {
     getPath: () => hoisted.state.dir,
     getVersion: () => "0.1.7",
@@ -78,6 +80,7 @@ beforeEach(async () => {
   hoisted.listModels.mockReset();
   hoisted.fetchModelsDevCatalogs.mockReset();
   hoisted.streamChat.mockReset();
+  hoisted.clipboardWriteText.mockReset();
   hoisted.state.cryptoAvailable = true;
   hoisted.state.windows = [];
   hoisted.fetchModelsDevCatalogs.mockResolvedValue({});
@@ -173,6 +176,27 @@ describe("AI 主进程服务：多供应商", () => {
     expect(failed.ok).toBe(false);
     expect(failed.code).toBe("auth");
     expect(buildAiState().providers.find((provider) => provider.id === "openai")?.keyMask).toBe("sk-…cret");
+  });
+
+  it("复制已保存的 Key：主进程直接写剪贴板，明文不返回渲染层", async () => {
+    await initAi();
+    hoisted.listModels.mockResolvedValue([{ id: "gpt-a", name: "GPT A" }]);
+    hoisted.fetchModelsDevCatalogs.mockResolvedValue({
+      openai: { "gpt-a": { vision: false, toolCall: true, contextWindow: 10000, maxOutput: 1000 } },
+    });
+    const saved = await call<AiActionResult>(CHANNELS.aiSaveKey, "openai", "sk-copy-secret");
+    expect(saved.ok).toBe(true);
+    hoisted.clipboardWriteText.mockClear();
+    const copied = await call<AiActionResult>(CHANNELS.aiCopyKey, "openai");
+    expect(copied.ok).toBe(true);
+    expect(hoisted.clipboardWriteText).toHaveBeenCalledWith("sk-copy-secret");
+    expect(JSON.stringify(copied)).not.toContain("sk-copy-secret");
+    const missing = await call<AiActionResult>(CHANNELS.aiCopyKey, "anthropic");
+    expect(missing.ok).toBe(false);
+    expect(missing.code).toBe("notConfigured");
+    expect(hoisted.clipboardWriteText).toHaveBeenCalledTimes(1);
+    const unknown = await call<AiActionResult>(CHANNELS.aiCopyKey, "nope");
+    expect(unknown.ok).toBe(false);
   });
 
   it("供应商启用 / 禁用：禁用保留 Key 与缓存，但不进入模型列表且请求返回 disabled", async () => {

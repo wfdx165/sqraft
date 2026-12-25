@@ -89,6 +89,7 @@ const {
 } = await import("./agent");
 const { createDocTab } = await import("./sessions");
 const { attachAgentFiles, filesForTab, clearAgentFiles, designSpecUi } = await import("./agent-files");
+const { agentNotifyUi, clearAgentUnread, hasUnreadAgent } = await import("./agent-notify");
 const { activateTab } = await import("./store");
 const { createEmptyDoc } = await import("@sqraft/core");
 
@@ -112,6 +113,7 @@ beforeEach(() => {
   savedState = testState();
   aiUi.loaded = false;
   aiUi.state = null;
+  clearAgentUnread();
   for (const id of Object.keys(conversationMap)) delete conversationMap[id];
   (window.sqraft.ai as unknown as { readWorkspaceFile: unknown }).readWorkspaceFile = vi.fn(async () => ({
     ok: false,
@@ -736,5 +738,65 @@ describe("内置 Agent 执行循环", () => {
     await pending;
     expect(conv.status).toBe("stopped");
     expect(conv.canContinue).toBe(true);
+  });
+
+  it("完成提醒：正在看当前会话不标未读；切标签后完成标未读；主动停止不提醒", async () => {
+    applyAiState(savedState);
+    const tabId = openTab();
+    ensureConversation(tabId);
+    chatHandler = async () => ok("完成了");
+    await sendAgentMessage(tabId, "做点事");
+    expect(hasUnreadAgent()).toBe(false);
+
+    let resolveChat: ((value: AiChatResult) => void) | null = null;
+    chatHandler = () =>
+      new Promise<AiChatResult>((resolve) => {
+        resolveChat = resolve;
+      });
+    const pending = sendAgentMessage(tabId, "后台做");
+    const other = createDocTab(createEmptyDoc());
+    activateTab(other.id);
+    (resolveChat as ((value: AiChatResult) => void) | null)?.(ok("后台完成"));
+    await pending;
+    expect(agentNotifyUi.unread[tabId]).toBe("done");
+    clearAgentUnread(tabId);
+
+    let resolveStop: ((value: AiChatResult) => void) | null = null;
+    chatHandler = () =>
+      new Promise<AiChatResult>((resolve) => {
+        resolveStop = resolve;
+      });
+    const pendingStop = sendAgentMessage(tabId, "停掉");
+    stopAgent(tabId);
+    (resolveStop as ((value: AiChatResult) => void) | null)?.({
+      ok: false,
+      code: "cancelled",
+      status: null,
+      detail: null,
+    });
+    await pendingStop;
+    expect(hasUnreadAgent()).toBe(false);
+  });
+
+  it("完成提醒：隐藏标签出错也标未读（error）", async () => {
+    applyAiState(savedState);
+    const tabId = openTab();
+    ensureConversation(tabId);
+    const other = createDocTab(createEmptyDoc());
+    let resolveChat: ((value: AiChatResult) => void) | null = null;
+    chatHandler = () =>
+      new Promise<AiChatResult>((resolve) => {
+        resolveChat = resolve;
+      });
+    const pending = sendAgentMessage(tabId, "后台出错");
+    activateTab(other.id);
+    (resolveChat as ((value: AiChatResult) => void) | null)?.({
+      ok: false,
+      code: "auth",
+      status: 401,
+      detail: null,
+    });
+    await pending;
+    expect(agentNotifyUi.unread[tabId]).toBe("error");
   });
 });
