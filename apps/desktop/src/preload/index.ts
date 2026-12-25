@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
   CHANNELS,
+  type AgentNotifyPayload,
   type AppInfo,
   type AppLogLevel,
   type CloseRequest,
@@ -26,6 +27,20 @@ import {
   type AccountActionResult,
   type AccountSnapshot,
   type AccountTransitionRequest,
+  type AiActionResult,
+  type AiChatRequest,
+  type AiChatResult,
+  type AiCustomProviderInput,
+  type AiDiscoverModelsInput,
+  type AiExtractAttachmentInput,
+  type AiExtractAttachmentResult,
+  type AiModelsResult,
+  type AiState,
+  type AiWorkspaceListResult,
+  type AiWorkspaceReadInput,
+  type AiWorkspaceReadResult,
+  type AiWorkspaceWriteResult,
+  type AiStreamEvent,
   type OpenFileResult,
   type OverwriteChoice,
   type RecentEntry,
@@ -125,6 +140,47 @@ const api: SqraftApi = {
     set: (input: NetworkSaveInput) => ipcRenderer.invoke(CHANNELS.networkSet, input) as Promise<NetworkSaveResult>,
     test: () => ipcRenderer.invoke(CHANNELS.networkTest) as Promise<NetworkTestResult>,
   },
+  ai: {
+    state: () => ipcRenderer.invoke(CHANNELS.aiState) as Promise<AiState>,
+    saveKey: (providerId: string, apiKey: string) =>
+      ipcRenderer.invoke(CHANNELS.aiSaveKey, providerId, apiKey) as Promise<AiActionResult>,
+    test: (providerId: string, apiKey?: string) =>
+      ipcRenderer.invoke(CHANNELS.aiTest, providerId, apiKey) as Promise<AiActionResult>,
+    clearKey: (providerId: string) =>
+      ipcRenderer.invoke(CHANNELS.aiClearKey, providerId) as Promise<AiActionResult>,
+    copyKey: (providerId: string) =>
+      ipcRenderer.invoke(CHANNELS.aiCopyKey, providerId) as Promise<AiActionResult>,
+    setProviderEnabled: (providerId: string, enabled: boolean) =>
+      ipcRenderer.invoke(CHANNELS.aiSetProviderEnabled, providerId, enabled) as Promise<AiActionResult>,
+    saveCustom: (input: AiCustomProviderInput) =>
+      ipcRenderer.invoke(CHANNELS.aiSaveCustom, input) as Promise<AiActionResult>,
+    deleteProvider: (providerId: string) =>
+      ipcRenderer.invoke(CHANNELS.aiDeleteProvider, providerId) as Promise<AiActionResult>,
+    fetchModels: (input: AiDiscoverModelsInput) =>
+      ipcRenderer.invoke(CHANNELS.aiFetchModels, input) as Promise<AiModelsResult>,
+    readWorkspaceFile: (input: AiWorkspaceReadInput) =>
+      ipcRenderer.invoke(CHANNELS.aiReadWorkspaceFile, input) as Promise<AiWorkspaceReadResult>,
+    listWorkspaceFiles: (root: string) =>
+      ipcRenderer.invoke(CHANNELS.aiListWorkspaceFiles, root) as Promise<AiWorkspaceListResult>,
+    writeDesignSpec: (root: string, content: string) =>
+      ipcRenderer.invoke(CHANNELS.aiWriteDesignSpec, root, content) as Promise<AiWorkspaceWriteResult>,
+    extractAttachment: (input: AiExtractAttachmentInput) =>
+      ipcRenderer.invoke(CHANNELS.aiExtractAttachment, input) as Promise<AiExtractAttachmentResult>,
+    setModel: (model: string) => ipcRenderer.invoke(CHANNELS.aiSetModel, model) as Promise<AiState>,
+    dismissNotice: () => ipcRenderer.invoke(CHANNELS.aiDismissNotice) as Promise<AiState>,
+    chat: (request: AiChatRequest) => ipcRenderer.invoke(CHANNELS.aiChat, request) as Promise<AiChatResult>,
+    abort: (id: string) => ipcRenderer.send(CHANNELS.aiAbort, id),
+    onStream: (handler: (event: AiStreamEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, next: AiStreamEvent) => handler(next);
+      ipcRenderer.on(CHANNELS.aiStream, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.aiStream, listener);
+    },
+    onStateChanged: (handler: (state: AiState) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, next: AiState) => handler(next);
+      ipcRenderer.on(CHANNELS.aiStateChanged, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.aiStateChanged, listener);
+    },
+  },
   account: {
     state: () => ipcRenderer.invoke(CHANNELS.accountState) as Promise<AccountSnapshot>,
     onChanged: (handler: (snapshot: AccountSnapshot) => void) => {
@@ -171,6 +227,13 @@ const api: SqraftApi = {
     },
     showLicenses: () => ipcRenderer.invoke(CHANNELS.appShowLicenses) as Promise<void>,
     copyText: (text: string) => ipcRenderer.send(CHANNELS.appCopyText, text),
+    notifyAgent: (payload: AgentNotifyPayload) =>
+      ipcRenderer.invoke(CHANNELS.appAgentNotify, payload) as Promise<boolean>,
+    onAgentNotificationClick: (handler: (tabId: string) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, tabId: string) => handler(tabId);
+      ipcRenderer.on(CHANNELS.appAgentNotifyClick, listener);
+      return () => ipcRenderer.removeListener(CHANNELS.appAgentNotifyClick, listener);
+    },
     readClipboardImage: () => ipcRenderer.invoke(CHANNELS.appClipboardImage) as Promise<Uint8Array | null>,
     fetchImage: (url: string, options?: { force?: boolean }) =>
       ipcRenderer.invoke(CHANNELS.appFetchImage, url, options) as Promise<FetchImageResult>,

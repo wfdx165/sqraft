@@ -141,7 +141,7 @@ async function confirm(): Promise<void> {
 .overlay {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 130;
   display: flex;
   align-items: center;
   justify-content: center;

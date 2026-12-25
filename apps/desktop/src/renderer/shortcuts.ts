@@ -14,6 +14,7 @@ import { formatBinding as sharedFormatBinding } from "../shared/binding";
 import { COMMANDS, type CommandGroup, type CommandId } from "../shared/commands";
 import { paletteUi, togglePalette } from "./palette";
 import { settingsUi, toggleSettings } from "./settings";
+import { hasAgentMessageTextSelection } from "./text-selection";
 import type { MessageKey } from "../shared/i18n";
 
 export type ActionId = CommandId;
@@ -307,6 +308,10 @@ export function installShortcuts(): () => void {
 
     const action = ACTIONS.find((a) => keyOf(a.id) === binding);
     if (!action) return;
+    // Agent 消息区里选中了文字：⌘C / ⌘X 交给浏览器原生行为，不复制画布节点
+    if ((action.id === "edit.copy" || action.id === "edit.cut") && hasAgentMessageTextSelection()) {
+      return;
+    }
     const run = executors.get(action.id);
     if (!run) {
       // 快捷键按对了但没人接：这是"点了没反应"的一类现场，必须留痕

@@ -370,7 +370,7 @@ function badgeOf(row: Row): string {
 .overlay {
   position: absolute;
   inset: 0;
-  z-index: 60;
+  z-index: 115;
   background: var(--mask);
   backdrop-filter: blur(2px);
   display: flex;

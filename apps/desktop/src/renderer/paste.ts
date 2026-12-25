@@ -8,6 +8,7 @@
 import { hooks, ui } from "./store";
 import { t } from "./i18n";
 import { ensureEditable } from "./edit-guard";
+import { pasteAgentImageFromClipboard } from "./agent-input";
 
 function editableTarget(): HTMLElement | null {
   const el = document.activeElement as HTMLElement | null;
@@ -43,6 +44,10 @@ export async function pasteFromClipboard(): Promise<void> {
   // 1) 焦点在输入框：粘文本，绝不把图片塞进画布
   const target = editableTarget();
   if (target) {
+    // Agent 输入框：剪贴板有图片时先挂成附件（含 Finder 复制的图片文件），没有图片再按文本粘贴
+    if (target.tagName === "TEXTAREA" && target.closest(".agent-panel")) {
+      if (await pasteAgentImageFromClipboard()) return;
+    }
     const text = await window.sqraft.app.readClipboardText();
     if (text) insertText(target, text);
     return;

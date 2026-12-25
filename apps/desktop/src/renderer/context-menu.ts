@@ -15,6 +15,8 @@ export interface ContextMenuItem {
   disabled?: boolean;
   /** 在这一项之前画一条分隔线 */
   separator?: boolean;
+  /** 勾选态（面板菜单用） */
+  checked?: boolean;
   /** 有子菜单时点这项展开，而不是执行 */
   children?: ContextMenuItem[];
   run?: () => void;

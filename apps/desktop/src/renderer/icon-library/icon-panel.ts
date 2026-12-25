@@ -52,7 +52,7 @@ export function setIconSize(size: number): void {
 /** 右键「替换图标…」：展开左栏并切到图标标签。 */
 export function beginIconReplace(frameId: NodeId): void {
   iconPanelUi.replaceFrameId = frameId;
-  panelsUi.open = true;
+  panelsUi.left = true;
   ui.tab = "icons";
 }
 

@@ -370,3 +370,85 @@ describe("文档工具的目标标签", () => {
     expect(Object.keys(docStore.doc.nodes)).toHaveLength(2);
   });
 });
+
+describe("内置 Agent 工具入口", () => {
+  beforeEach(async () => {
+    resetHostState();
+    vi.resetModules();
+    const { accountUi } = await import("./account");
+    accountUi.loaded = true;
+    accountUi.view.signedIn = true;
+    accountUi.view.phase = "ok";
+    accountUi.view.readOnly = false;
+  });
+
+  it("自动注入当前 tabId，复用同一套执行器与画布反馈", async () => {
+    const { installMcpHost, runBuiltInAgentTool, mcpUi } = await import("./mcp-host");
+    const { activeSession } = await import("./sessions");
+    const { docStore, hooks } = await import("./store");
+    installMcpHost();
+    const tabId = await openDoc();
+    const play = vi.fn();
+    hooks.playAgentCursor = play;
+
+    const outcome = await runBuiltInAgentTool(activeSession(), "create_node", { kind: "rect" });
+
+    expect(outcome.ok).toBe(true);
+    expect(Object.keys(docStore.doc.nodes)).toHaveLength(2);
+    expect(mcpUi.activity?.label).toBe("Sqraft Agent");
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(tabId).toBeTruthy();
+  });
+
+  it("切到别的标签后仍作用于发起任务的标签，不串到当前文档", async () => {
+    const { installMcpHost, runBuiltInAgentTool } = await import("./mcp-host");
+    const { activeSession, createDocTab } = await import("./sessions");
+    const { activateTab, docStore } = await import("./store");
+    const { createEmptyDoc } = await import("@sqraft/core");
+    installMcpHost();
+    const firstId = await openDoc();
+    const first = activeSession();
+    const second = createDocTab(createEmptyDoc());
+    activateTab(second.id);
+
+    const outcome = await runBuiltInAgentTool(first, "create_node", { kind: "rect" });
+    expect(outcome.ok).toBe(true);
+    expect(Object.keys(docStore.doc.nodes)).toHaveLength(0);
+    expect(Object.keys(first.store.doc.nodes)).toHaveLength(2);
+    expect(firstId).not.toBe(second.id);
+  });
+
+  it("后台标签调用 screenshot 返回明确错误，不改文档", async () => {
+    const { installMcpHost, runBuiltInAgentTool } = await import("./mcp-host");
+    const { activeSession, createDocTab } = await import("./sessions");
+    const { activateTab } = await import("./store");
+    const { createEmptyDoc } = await import("@sqraft/core");
+    installMcpHost();
+    await openDoc();
+    const first = activeSession();
+    const second = createDocTab(createEmptyDoc());
+    activateTab(second.id);
+
+    const outcome = await runBuiltInAgentTool(first, "screenshot", { format: "text" });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.error).toContain("background");
+  });
+
+  it("与外部 MCP 共用单飞锁；只读时写工具被拦", async () => {
+    const { installMcpHost, runBuiltInAgentTool, mcpUi } = await import("./mcp-host");
+    const { activeSession } = await import("./sessions");
+    const { accountUi } = await import("./account");
+    installMcpHost();
+    await openDoc();
+    mcpUi.busy = true;
+    const busy = await runBuiltInAgentTool(activeSession(), "create_node", { kind: "rect" });
+    expect(busy.ok).toBe(false);
+    expect(busy.error).toContain("Another tool call");
+    mcpUi.busy = false;
+
+    accountUi.view.readOnly = true;
+    const blocked = await runBuiltInAgentTool(activeSession(), "create_node", { kind: "rect" });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("Read-only");
+  });
+});

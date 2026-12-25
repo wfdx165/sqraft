@@ -24,6 +24,7 @@ import { MAX_ASSET_BYTES, allAssets, hasAsset, putAsset } from "../assets";
 import { docStore, select, ui } from "../store";
 import { ensureEditable } from "../edit-guard";
 import { isLocked } from "./hit";
+import { hasAgentMessageTextSelection } from "../text-selection";
 import { t } from "../i18n";
 
 const PAYLOAD_VERSION = 1;
@@ -80,8 +81,12 @@ function editableFocus(): boolean {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
 }
 
-/** ⌘C：输入框内保持原生复制，画布焦点下复制节点。 */
+/** ⌘C：输入框与 Agent 消息文本选区保持原生复制，画布焦点下复制节点。 */
 export async function copySelectionAction(): Promise<void> {
+  if (hasAgentMessageTextSelection()) {
+    document.execCommand("copy");
+    return;
+  }
   if (editableFocus() || !ui.docOpen) {
     document.execCommand("copy");
     return;
@@ -89,8 +94,9 @@ export async function copySelectionAction(): Promise<void> {
   await copySelectionToClipboard();
 }
 
-/** ⌘X：复制后删除，仍是一条撤销。 */
+/** ⌘X：复制后删除，仍是一条撤销；Agent 消息只读文本不剪切画布节点。 */
 export async function cutSelectionAction(): Promise<void> {
+  if (hasAgentMessageTextSelection()) return;
   if (editableFocus() || !ui.docOpen) {
     document.execCommand("cut");
     return;

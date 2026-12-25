@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .token-picker {
   position: fixed;
-  z-index: 65;
+  z-index: 125;
   width: 248px;
   padding: 6px;
   border-radius: var(--radius-md);

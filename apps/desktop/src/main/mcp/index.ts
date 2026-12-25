@@ -5,7 +5,6 @@
 import { app, BrowserWindow, clipboard, ipcMain, nativeImage } from "electron";
 import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   CHANNELS,
   type McpCallResult,
@@ -23,6 +22,7 @@ import { createClientService, type ClientService } from "./clients/service";
 import { isMcpClientId, type McpClientId } from "../../shared/mcp-clients";
 import { t } from "../i18n";
 import { AGENT_TEXT } from "../../shared/agent-text";
+import { clipboardFileBufferText, clipboardImagePaths, isClipboardFileUrlFormat } from "./clipboard-file";
 
 let runtime: McpRuntime | null = null;
 /** 启动失败原因（端口被占等）；成功时为 null */
@@ -204,10 +204,21 @@ export function registerMcpChannels(): void {
     }
   });
 
-  ipcMain.handle(CHANNELS.appClipboardImage, () => {
+  ipcMain.handle(CHANNELS.appClipboardImage, async () => {
+    let formats: string[] = [];
+    try {
+      formats = clipboard.availableFormats();
+    } catch {
+      formats = [];
+    }
+    // 先看剪贴板是否携带图片文件（Finder / 资源管理器复制文件）：macOS 同时会放一份文件图标位图，
+    // 直接 readImage() 拿到的是 PNG 图标而不是真实图片内容，必须优先按文件格式读原文件（也保留 GIF 原始编码）。
+    const fileImage = await clipboardFileImage(formats);
+    if (fileImage) return fileImage;
+    // 有文件格式但没读出图片时，宁可返回空，也不能把文件图标当原图。
+    if (formats.some(isClipboardFileUrlFormat)) return null;
     // Electron 37 只有 readImage()，拿不到原始编码：位图统一转 PNG，
-    // 格式判定仍交给渲染层的 magic bytes。Finder 里复制的是"文件"而不是位图，
-    // 剪贴板只有 file URL，退回按路径读一次（保留 GIF 等原始编码）。
+    // 格式判定仍交给渲染层的 magic bytes。
     const image = clipboard.readImage();
     if (!image.isEmpty()) {
       const png = image.toPNG();
@@ -217,7 +228,7 @@ export function registerMcpChannels(): void {
       }
       if (png.length > 0) return new Uint8Array(png);
     }
-    return clipboardFileImage();
+    return null;
   });
 
   ipcMain.on(CHANNELS.mcpSetTools, (_event, next: McpToolInfo[]) => {
@@ -393,40 +404,48 @@ function callRenderer(
  * 这是用户主动复制的路径，读一次文件是预期行为；不是给 agent 开的读盘口子。
  * 先 stat 再读：复制一个几百 MB 的文件不该先把内存吃掉再报错。
  */
-async function clipboardFileImage(): Promise<Uint8Array | null> {
-  let type: string | undefined;
-  try {
-    type = clipboard
-      .availableFormats()
-      .find((format) => format === "text/uri-list" || format.includes("file-url"));
-  } catch {
-    return null;
+async function clipboardFileImage(formats: string[]): Promise<Uint8Array | null> {
+  const candidates: string[] = [];
+  const push = (value: string | null | undefined): void => {
+    if (value) candidates.push(value);
+  };
+  for (const type of formats) {
+    if (!isClipboardFileUrlFormat(type)) continue;
+    try {
+      push(clipboard.read(type));
+    } catch {
+      /* 某些平台只支持 readBuffer */
+    }
+    try {
+      const buffer = clipboard.readBuffer(type);
+      if (buffer.length > 0) {
+        for (const text of clipboardFileBufferText(type, new Uint8Array(buffer))) push(text);
+      }
+    } catch {
+      /* 忽略该格式，继续试下一种 */
+    }
   }
-  if (!type) return null;
-  let text: string;
-  try {
-    text = clipboard.readBuffer(type).toString("utf8");
-  } catch {
-    return null;
+  // 不再读取 clipboard.readText()：普通文本里的本地图片路径不能被误判成用户复制的文件
+  for (const text of candidates) {
+    for (const path of clipboardImagePaths(text)) {
+      try {
+        const info = await stat(path);
+        if (!info.isFile() || info.size === 0 || info.size > MAX_CLIPBOARD_BYTES) continue;
+        const bytes = new Uint8Array(await readFile(path));
+        if (bytes.length > 0 && bytes.length <= MAX_CLIPBOARD_BYTES) return bytes;
+      } catch {
+        /* 路径已失效，继续找下一个候选 */
+      }
+    }
   }
-  const line = text.split(/\r?\n/).find((entry) => entry && !entry.startsWith("#"));
-  if (!line) return null;
-  let path: string;
-  try {
-    path = fileURLToPath(line.trim());
-  } catch {
-    return null;
+  if (formats.some(isClipboardFileUrlFormat)) {
+    // Finder / 资源管理器复制文件时，位图通道可能是文件图标；宁可不返回附件，也不能把图标当原图。
+    logWarn("clipboard", "读取剪贴板图片文件失败", {
+      fileFormats: formats.filter(isClipboardFileUrlFormat),
+      candidates: candidates.length,
+    });
   }
-  if (!/\.(png|jpe?g|webp|gif|svg)$/i.test(path)) return null;
-  try {
-    const info = await stat(path);
-    if (!info.isFile() || info.size === 0 || info.size > MAX_CLIPBOARD_BYTES) return null;
-    const bytes = new Uint8Array(await readFile(path));
-    if (bytes.length === 0 || bytes.length > MAX_CLIPBOARD_BYTES) return null;
-    return bytes;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /** 退出前关掉监听；HTTP 没有长连接广播，客户端下次请求会发现连不上。 */

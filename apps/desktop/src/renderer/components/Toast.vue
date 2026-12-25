@@ -23,7 +23,7 @@ import { toastUi } from "../toast";
   left: 50%;
   bottom: 28px;
   translate: -50% 0;
-  z-index: 55;
+  z-index: 150;
   max-width: min(520px, calc(100vw - 48px));
   padding: 8px 16px;
   border-radius: var(--radius-pill);

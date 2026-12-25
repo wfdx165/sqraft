@@ -190,7 +190,13 @@ function requestOnce(url: URL, options: RequestOptions, deadline: number): Promi
   });
 }
 
-const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);
+const SENSITIVE_REDIRECT_HEADERS = new Set([
+  "authorization",
+  "cookie",
+  "proxy-authorization",
+  "x-api-key",
+  "x-goog-api-key",
+]);
 
 function stripSensitiveHeaders(options: RequestOptions): RequestOptions {
   if (!options.headers) return options;

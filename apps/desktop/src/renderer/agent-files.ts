@@ -1,0 +1,540 @@
+/**
+ * 内置 Agent 的文件上下文：
+ * - 会话内显式附加的文本 / Word / PPT / PDF 文件（只存内存，可移除；文档在主进程解析为文本）；
+ * - 附件内容在首次随用户消息自动注入请求（无需手动或让模型调用 read_file），
+ *   超出预算或提取上限时标记截断，仍可用 read_file 读取剩余部分；
+ * - 当前文档同目录 design.md 自动发现（或附加的同名文件）作为 UI 设计规范；
+ * - read_file / write_file / list_files 的工具执行（只给内置 Agent，不经过外部 MCP）。
+ */
+import { reactive } from "vue";
+import type { AiWorkspaceReadInput } from "../shared/ipc";
+import type { MessageKey } from "../shared/i18n";
+import {
+  AI_DESIGN_FILE_NAME,
+  MAX_AI_DOCUMENT_BYTES,
+  MAX_AI_FILE_BYTES,
+  aiAttachmentKindOf,
+  hasAiTextExtension,
+  isAiDesignFile,
+  isAiLegacyOfficeFile,
+  type AiAttachmentErrorCode,
+  type AiAttachmentKind,
+} from "../shared/ai-files";
+import { t } from "./i18n";
+import { showToast } from "./toast";
+import { findTab, type TabSession } from "./sessions";
+import { ATTACHMENT_BLOCK_START } from "./agent-history";
+
+export type AgentFileStatus = "parsing" | "ready";
+
+export interface AgentFileAttachment {
+  id: string;
+  name: string;
+  /** 原始文件字节数 */
+  size: number;
+  /** 提取后的文本（文本文件为 UTF-8 原文；PDF/Word/PPT 为主进程提取文本） */
+  content: string;
+  kind: AiAttachmentKind;
+  status: AgentFileStatus;
+  pages?: number;
+  /** 提取文本超过上限时为 true（content 已截断） */
+  truncated?: boolean;
+  /** 是否已随某条用户消息自动注入请求 */
+  injected?: boolean;
+}
+
+export interface AgentDesignSpec {
+  /** 完整（最多 1MB 文件上限）的 design.md 文本；发送请求时按模型上下文动态截断 */
+  content: string;
+  source: string;
+  truncated: boolean;
+  totalChars?: number;
+}
+
+export interface DesignSpecUiState {
+  loaded: boolean;
+  source: string;
+  truncated: boolean;
+  injectedChars?: number;
+  totalChars?: number;
+}
+
+export const attachedFilesMap = reactive<Record<string, AgentFileAttachment[]>>({});
+/** 每个标签当前正在解析的占位 id；按 id 记录，避免跨会话/移除后旧任务误伤新任务计数 */
+export const attachmentParsingMap = reactive<Record<string, string[]>>({});
+export const designSpecUi = reactive<Record<string, DesignSpecUiState>>({});
+
+const designSpecCache = new Map<string, AgentDesignSpec>();
+const MAX_ATTACHED_FILES = 8;
+/** 单个附件进入请求的文本上限（字符） */
+export const MAX_ATTACHMENT_INJECT_CHARS = 30_000;
+/** 一条用户消息内所有附件进入请求的总上限（字符） */
+export const MAX_TOTAL_ATTACHMENT_INJECT_CHARS = 60_000;
+const FILE_TOOLS = new Set(["list_files", "read_file", "write_file"]);
+const FILE_TOOL_ARGS: Record<string, Set<string>> = {
+  list_files: new Set(),
+  read_file: new Set(["path", "startLine", "endLine"]),
+  write_file: new Set(["path", "content"]),
+};
+let fileSeq = 0;
+
+class AttachmentUiError extends Error {
+  constructor(readonly code: AiAttachmentErrorCode) {
+    super(code);
+  }
+}
+
+function attachmentErrorMessage(code: AiAttachmentErrorCode): string {
+  const key = `ai.input.attachmentError.${code}` as MessageKey;
+  return t(key);
+}
+
+function assertFileToolArgs(name: string, args: Record<string, unknown>): void {
+  const allowed = FILE_TOOL_ARGS[name];
+  if (!allowed) return;
+  for (const key of Object.keys(args)) {
+    if (!allowed.has(key)) throw new Error(`${name}: 未知参数 "${key}"`);
+  }
+}
+
+export function isAgentFileTool(name: string): boolean {
+  return FILE_TOOLS.has(name);
+}
+
+export function workspaceRootOfPath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const index = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (index < 0) return null;
+  if (index === 0) return path.startsWith("/") ? "/" : null;
+  return path.slice(0, index);
+}
+
+export function workspaceRootForTab(tabId: string): string | null {
+  const tab = findTab(tabId);
+  return workspaceRootOfPath(tab?.file.path ?? null);
+}
+
+export function filesForTab(tabId: string): AgentFileAttachment[] {
+  return attachedFilesMap[tabId] ?? [];
+}
+
+export function isParsingAttachments(tabId: string): boolean {
+  return (attachmentParsingMap[tabId]?.length ?? 0) > 0;
+}
+
+function markParsing(tabId: string, id: string): void {
+  const current = attachmentParsingMap[tabId] ?? [];
+  if (!current.includes(id)) attachmentParsingMap[tabId] = [...current, id];
+}
+
+function unmarkParsing(tabId: string, id: string): void {
+  const current = attachmentParsingMap[tabId];
+  if (!current) return;
+  const next = current.filter((item) => item !== id);
+  if (next.length > 0) attachmentParsingMap[tabId] = next;
+  else delete attachmentParsingMap[tabId];
+}
+
+/** 尚未随消息发送的非 design.md 附件（design.md 由系统提示单独注入）。 */
+export function pendingAttachmentsForTab(tabId: string): AgentFileAttachment[] {
+  return filesForTab(tabId).filter(
+    (file) => file.status === "ready" && !file.injected && !isAiDesignFile(file.name),
+  );
+}
+
+export function hasPendingAttachments(tabId: string): boolean {
+  return pendingAttachmentsForTab(tabId).some((file) => file.content.length > 0);
+}
+
+export function markAttachmentsInjected(tabId: string, ids: string[]): void {
+  if (ids.length === 0) return;
+  const wanted = new Set(ids);
+  const current = filesForTab(tabId);
+  if (current.length === 0) return;
+  attachedFilesMap[tabId] = current.map((file) => (wanted.has(file.id) ? { ...file, injected: true } : file));
+}
+
+/**
+ * 生成自动注入请求的附件文本块。
+ * 预算按附件数均分（单文件不超过 MAX_ATTACHMENT_INJECT_CHARS），超出部分截断并提示可用 read_file 补读。
+ */
+export function buildAttachmentInjection(
+  files: AgentFileAttachment[],
+  totalBudget = MAX_TOTAL_ATTACHMENT_INJECT_CHARS,
+): string {
+  const ready = files.filter(
+    (file) => file.status === "ready" && file.content.length > 0 && !isAiDesignFile(file.name),
+  );
+  if (ready.length === 0) return "";
+  const budget = Math.min(
+    MAX_TOTAL_ATTACHMENT_INJECT_CHARS,
+    Math.max(2_000, Math.floor(totalBudget)),
+  );
+  const perFile = Math.min(
+    MAX_ATTACHMENT_INJECT_CHARS,
+    Math.max(1, Math.floor(budget / ready.length)),
+  );
+  const blocks: string[] = [];
+  for (const file of ready) {
+    const total = file.content.length;
+    const limit = Math.min(perFile, total);
+    const content = file.content.slice(0, limit);
+    const meta: string[] = [file.kind];
+    if (typeof file.pages === "number") meta.push(`${file.pages} pages`);
+    if (file.truncated === true) meta.push("source truncated");
+    const notes: string[] = [];
+    if (total > limit) notes.push(`showing first ${limit} of ${total} characters`);
+    if (file.truncated === true) notes.push("the original file is larger than the extracted text");
+    const suffix = notes.length
+      ? `\n\n[Attachment content truncated: ${notes.join("; ")}. Use read_file with path "@attached/${file.name}" and startLine/endLine to read the rest if needed.]`
+      : "";
+    blocks.push(
+      `--- File: ${file.name} (${meta.join(", ")}) ---\n${content}${suffix}\n--- End of file: ${file.name} ---`,
+    );
+  }
+  return [
+    ATTACHMENT_BLOCK_START,
+    "The user attached the following files. Their contents are provided below; do not call read_file unless you need a truncated remainder or another workspace file.",
+    "",
+    blocks.join("\n\n"),
+  ].join("\n");
+}
+
+function designAttachment(tabId: string): AgentFileAttachment | undefined {
+  return filesForTab(tabId).find(
+    (file) => isAiDesignFile(file.name) && file.status === "ready",
+  );
+}
+
+/** 当前标签是否有需要异步读取的 design.md 来源（文档目录或附加的同名文件）。 */
+export function hasDesignSpecSource(tabId: string): boolean {
+  return designAttachment(tabId) !== undefined || workspaceRootForTab(tabId) !== null;
+}
+
+/** 重新读取完整 design.md（优先附加的同名文件，其次当前文档同目录的伴生文件）。 */
+export async function refreshDesignSpec(tabId: string): Promise<AgentDesignSpec | null> {
+  const attached = designAttachment(tabId);
+  if (attached) {
+    const source = `@attached/${attached.name}`;
+    const totalChars = attached.content.length;
+    const spec: AgentDesignSpec = { content: attached.content, source, truncated: false, totalChars };
+    designSpecCache.set(tabId, spec);
+    designSpecUi[tabId] = {
+      loaded: true,
+      source: attached.name,
+      truncated: false,
+      injectedChars: totalChars,
+      totalChars,
+    };
+    return spec;
+  }
+  const root = workspaceRootForTab(tabId);
+  if (!root) {
+    designSpecCache.delete(tabId);
+    delete designSpecUi[tabId];
+    return null;
+  }
+  try {
+    const result = await window.sqraft.ai.readWorkspaceFile({
+      root,
+      path: AI_DESIGN_FILE_NAME,
+      full: true,
+    });
+    if (!result.ok || typeof result.content !== "string") {
+      designSpecCache.delete(tabId);
+      delete designSpecUi[tabId];
+      return null;
+    }
+    const content = result.content;
+    const totalChars = content.length;
+    const spec: AgentDesignSpec = {
+      content,
+      source: AI_DESIGN_FILE_NAME,
+      truncated: result.truncated === true,
+      totalChars,
+    };
+    designSpecCache.set(tabId, spec);
+    designSpecUi[tabId] = {
+      loaded: true,
+      source: AI_DESIGN_FILE_NAME,
+      truncated: spec.truncated,
+      injectedChars: totalChars,
+      totalChars,
+    };
+    return spec;
+  } catch {
+    designSpecCache.delete(tabId);
+    delete designSpecUi[tabId];
+    return null;
+  }
+}
+
+/** 请求组装时记录本次实际注入的 design.md 字符数与是否因模型上下文不足而截断。 */
+export function updateDesignSpecInjection(
+  tabId: string,
+  state: { truncated: boolean; injectedChars: number; totalChars: number },
+): void {
+  const current = designSpecUi[tabId];
+  if (!current) return;
+  designSpecUi[tabId] = { ...current, ...state };
+}
+
+export function cachedDesignSpec(tabId: string): AgentDesignSpec | null {
+  return designSpecCache.get(tabId) ?? null;
+}
+
+export function clearDesignSpec(tabId: string): void {
+  designSpecCache.delete(tabId);
+  delete designSpecUi[tabId];
+}
+
+async function parseAttachmentPlaceholder(
+  tabId: string,
+  file: File,
+  id: string,
+  kind: AiAttachmentKind,
+): Promise<void> {
+  const placeholder = filesForTab(tabId).find((item) => item.id === id);
+  if (!placeholder) return;
+  try {
+    let ready: AgentFileAttachment;
+    if (kind === "text") {
+      if (!hasAiTextExtension(file.name)) throw new AttachmentUiError("unsupported");
+      let content: string;
+      try {
+        content = await file.text();
+      } catch {
+        throw new AttachmentUiError("unreadable");
+      }
+      ready = { ...placeholder, content, status: "ready", truncated: false, injected: false };
+    } else {
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch {
+        throw new AttachmentUiError("unreadable");
+      }
+      const result = await window.sqraft.ai.extractAttachment({ name: file.name, bytes });
+      if (!result.ok || typeof result.content !== "string") {
+        throw new AttachmentUiError(result.code ?? "unreadable");
+      }
+      ready = {
+        ...placeholder,
+        content: result.content,
+        status: "ready",
+        pages: result.pages,
+        truncated: result.truncated === true,
+        injected: false,
+      };
+    }
+    const latest = filesForTab(tabId);
+    const index = latest.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const next = [...latest];
+    next[index] = ready;
+    attachedFilesMap[tabId] = next;
+    if (isAiDesignFile(file.name)) await refreshDesignSpec(tabId);
+  } catch (error) {
+    const latest = filesForTab(tabId);
+    const index = latest.findIndex((item) => item.id === id);
+    if (index >= 0) {
+      const next = latest.filter((item) => item.id !== id);
+      if (next.length === 0) delete attachedFilesMap[tabId];
+      else attachedFilesMap[tabId] = next;
+    }
+    const code = error instanceof AttachmentUiError ? error.code : "unreadable";
+    showToast(attachmentErrorMessage(code), "error");
+  }
+}
+
+/** 添加文本 / Word / PPT / PDF 附件：先放解析中占位，解析完成后更新；失败移除并 toast。 */
+export async function attachAgentFiles(tabId: string, files: File[]): Promise<void> {
+  if (files.length === 0) return;
+  const tasks: Array<{ file: File; id: string; kind: AiAttachmentKind }> = [];
+  for (const file of files) {
+    const kind = aiAttachmentKindOf(file.name);
+    if (!kind) {
+      if (isAiLegacyOfficeFile(file.name)) showToast(t("ai.input.legacyOfficeUnsupported"), "error");
+      else showToast(t("ai.input.fileUnsupported"), "error");
+      continue;
+    }
+    if (kind === "text") {
+      if (file.size > MAX_AI_FILE_BYTES) {
+        showToast(t("ai.input.fileTooLarge"), "error");
+        continue;
+      }
+    } else if (file.size > MAX_AI_DOCUMENT_BYTES) {
+      showToast(t("ai.input.attachmentTooLarge"), "error");
+      continue;
+    }
+    const current = [...filesForTab(tabId)];
+    const existingIndex = current.findIndex((entry) => entry.name === file.name);
+    if (existingIndex < 0 && current.length >= MAX_ATTACHED_FILES) {
+      showToast(t("ai.input.fileCountLimit", { max: MAX_ATTACHED_FILES }), "error");
+      break;
+    }
+    if (existingIndex >= 0) current.splice(existingIndex, 1);
+    fileSeq += 1;
+    const id = `file_${Date.now()}_${fileSeq}`;
+    current.push({
+      id,
+      name: file.name,
+      size: file.size,
+      content: "",
+      kind,
+      status: "parsing",
+      injected: false,
+    });
+    attachedFilesMap[tabId] = current;
+    markParsing(tabId, id);
+    tasks.push({ file, id, kind });
+  }
+  if (tasks.length === 0) return;
+  await Promise.all(
+    tasks.map((task) =>
+      parseAttachmentPlaceholder(tabId, task.file, task.id, task.kind).finally(() =>
+        unmarkParsing(tabId, task.id),
+      ),
+    ),
+  );
+}
+
+export function removeAgentFile(tabId: string, id: string): void {
+  const current = filesForTab(tabId);
+  const removed = current.find((file) => file.id === id);
+  if (!removed) return;
+  const next = current.filter((file) => file.id !== id);
+  if (next.length === 0) delete attachedFilesMap[tabId];
+  else attachedFilesMap[tabId] = next;
+  if (removed.status === "parsing") unmarkParsing(tabId, removed.id);
+  if (isAiDesignFile(removed.name)) void refreshDesignSpec(tabId);
+}
+
+export function clearAgentFiles(tabId: string): void {
+  delete attachedFilesMap[tabId];
+  delete attachmentParsingMap[tabId];
+  clearDesignSpec(tabId);
+}
+
+function syncAttachedDesignContent(tabId: string, content: string): void {
+  const current = filesForTab(tabId);
+  const index = current.findIndex((file) => isAiDesignFile(file.name));
+  if (index < 0) return;
+  const next = [...current];
+  next[index] = {
+    ...next[index]!,
+    content,
+    size: new TextEncoder().encode(content).length,
+  };
+  attachedFilesMap[tabId] = next;
+}
+
+function sliceLines(
+  content: string,
+  startLineRaw: unknown,
+  endLineRaw: unknown,
+): { content: string; startLine: number; endLine: number; totalLines: number; truncated: boolean } {
+  const lines = content.split(/\r?\n/);
+  const totalLines = lines.length;
+  const startLine =
+    typeof startLineRaw === "number" && Number.isFinite(startLineRaw)
+      ? Math.min(Math.max(1, Math.floor(startLineRaw)), totalLines)
+      : 1;
+  const requestedEnd =
+    typeof endLineRaw === "number" && Number.isFinite(endLineRaw)
+      ? Math.max(startLine, Math.floor(endLineRaw))
+      : Math.min(totalLines, startLine + 499);
+  const endLine = Math.min(requestedEnd, totalLines, startLine + 1999);
+  return {
+    content: lines.slice(startLine - 1, endLine).join("\n"),
+    startLine,
+    endLine,
+    totalLines,
+    truncated: endLine < totalLines || startLine > 1,
+  };
+}
+
+async function runListFiles(session: TabSession): Promise<string> {
+  const root = workspaceRootForTab(session.id) ?? workspaceRootOfPath(session.file.path);
+  let files: string[] = [];
+  if (root) {
+    const result = await window.sqraft.ai.listWorkspaceFiles(root);
+    if (result.ok) files = result.files;
+  }
+  return JSON.stringify({
+    ok: true,
+    hasWorkspace: Boolean(root),
+    files,
+    attached: filesForTab(session.id)
+      .filter((file) => file.status === "ready")
+      .map((file) => file.name),
+  });
+}
+
+async function runReadFile(session: TabSession, args: Record<string, unknown>): Promise<string> {
+  if (typeof args.path !== "string" || !args.path.trim()) throw new Error("read_file 需要 path 参数");
+  const rawPath = args.path.trim();
+  const attachedName = rawPath.startsWith("@attached/")
+    ? rawPath.slice("@attached/".length)
+    : rawPath.replace(/^\.\//, "");
+  const attached = filesForTab(session.id).find((file) => file.name === attachedName);
+  if (attached) {
+    if (attached.status !== "ready") throw new Error("附件仍在解析中，请稍后再试");
+    const sliced = sliceLines(attached.content, args.startLine, args.endLine);
+    return JSON.stringify({
+      ok: true,
+      path: `@attached/${attached.name}`,
+      kind: attached.kind,
+      pages: attached.pages,
+      ...sliced,
+    });
+  }
+  const root = workspaceRootForTab(session.id) ?? workspaceRootOfPath(session.file.path);
+  if (!root) throw new Error("当前文档未保存，无法读取工作区文件；请先保存文档或附加文件");
+  const input: AiWorkspaceReadInput = {
+    root,
+    path: rawPath,
+    ...(typeof args.startLine === "number" ? { startLine: args.startLine } : {}),
+    ...(typeof args.endLine === "number" ? { endLine: args.endLine } : {}),
+  };
+  const result = await window.sqraft.ai.readWorkspaceFile(input);
+  if (!result.ok) throw new Error(result.error || "读取文件失败");
+  return JSON.stringify({
+    ok: true,
+    path: result.path ?? rawPath,
+    content: result.content ?? "",
+    startLine: result.startLine ?? 1,
+    endLine: result.endLine ?? 1,
+    totalLines: result.totalLines ?? 1,
+    truncated: result.truncated ?? false,
+  });
+}
+
+async function runWriteFile(session: TabSession, args: Record<string, unknown>): Promise<string> {
+  if (typeof args.path !== "string") throw new Error("write_file 需要 path 参数");
+  const normalized = args.path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (normalized.toLowerCase() !== AI_DESIGN_FILE_NAME) {
+    throw new Error("write_file 只允许写当前文档同目录的 design.md");
+  }
+  if (typeof args.content !== "string") throw new Error("write_file 需要 content 参数");
+  const root = workspaceRootForTab(session.id) ?? workspaceRootOfPath(session.file.path);
+  if (!root) throw new Error("请先保存当前文档到本地，再生成 design.md");
+  const result = await window.sqraft.ai.writeDesignSpec(root, args.content);
+  if (!result.ok) throw new Error(result.error || "写入 design.md 失败");
+  syncAttachedDesignContent(session.id, args.content);
+  await refreshDesignSpec(session.id);
+  return JSON.stringify({ ok: true, path: AI_DESIGN_FILE_NAME, bytes: result.bytes ?? 0 });
+}
+
+/** 内置 Agent 专用文件工具入口；由 mcp-host 的 builtInRunner 调用。 */
+export async function runAgentFileTool(
+  session: TabSession,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  assertFileToolArgs(name, args);
+  if (name === "list_files") return runListFiles(session);
+  if (name === "read_file") return runReadFile(session, args);
+  if (name === "write_file") return runWriteFile(session, args);
+  throw new Error(`未知文件工具: ${name}`);
+}

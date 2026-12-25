@@ -226,7 +226,8 @@ pnpm publish:release
 ```
 
 它不重新构建，只做：检查 draft 资产齐全 → `gh release edit --draft=false` →
-轮询 `latest.json` 直到匿名可读（GitHub 的 `latest` 有缓存，通常几秒到半分钟）。
+轮询 `latest.json` 直到匿名可读（GitHub 的 `latest` 有缓存，通常几秒到半分钟）→
+自动清理超出保留窗口的旧版本（见下节）。`pnpm release --publish` 走同一条清理链路。
 
 手动复查：
 
@@ -235,6 +236,22 @@ curl -s https://github.com/wfdx165/sqraft/releases/latest/download/latest.json |
 ```
 
 返回的 `version` 是新版本即成功。
+
+## 旧版本清理（最多保留 5 个版本）
+
+GitHub 上的 release 按**非 draft 版本**计数（正式版与 pre-release 都算，draft 不算也不删），按版本号从大到小排序，最多保留最新 **5 个**；超出窗口的旧版本在正式发布成功且 `latest.json` 生效后自动清理。
+
+- 删除命令等价于 `gh release delete <tag> --repo wfdx165/sqraft --yes --cleanup-tag`：release、资产与 `v<version>` git tag 一起删除；
+- 非 `vX.Y.Z` 形式的异常 tag 不参与计数，也不会被自动删除；
+- 清理失败只打印警告与待删清单，**不会让已成功上线的发版命令失败退出**；修复后重跑 `pnpm release:prune` 即可；
+- 手动预览 / 补跑：
+
+  ```bash
+  pnpm release:prune --dry-run   # 列出保留与将删除的版本，不删任何东西
+  pnpm release:prune             # 立即清理（release、资产与 git tag 一起删）
+  ```
+
+存量旧版本不会主动回填清理：下次 `pnpm publish:release` / `pnpm release --publish` 成功时自动清，或手动运行 `pnpm release:prune`。删除旧 release 不影响 `/releases/latest/download/latest.json` 与 README 的“最新版下载”链接。
 
 ### 6. 改 README / 截图时
 
@@ -265,9 +282,9 @@ pnpm --filter @sqraft/desktop run check:readmes
 
 发布后才发现包坏了，按 ADR-0049 走发布侧撤回，不改客户端：
 
-1. 删除坏版本的 release（`gh release delete v<version> --repo wfdx165/sqraft --yes`），或把它改成 **pre-release**（`gh release edit v<version> --repo wfdx165/sqraft --prerelease`）。
+1. 删除坏版本的 release（`gh release delete v<version> --repo wfdx165/sqraft --yes --cleanup-tag`，release、资产与 git tag 一起删），或把它改成 **pre-release**（`gh release edit v<version> --repo wfdx165/sqraft --prerelease`，保留 tag）。
    `releases/latest` 会回到上一个正式版本，客户端比较版本号后当作“已最新”。
-2. 不删上一版的 release 与资产，保留下载入口。
+2. 上一版始终在自动保留的最近 5 个版本窗口内，无需手工处理；不要为了回退而改动上一版。
 3. **已经下载完、进入“就绪”的用户仍会安装坏版本**；客户端不做自动降级，尽快发下一个 patch 修复。
 4. 撤回后复查 `latest.json` 已回到上一版：
 
@@ -298,7 +315,8 @@ pnpm --filter @sqraft/desktop run check:readmes
 | 签名阶段异常慢（5 分钟以上/每次发版都这样） | 代理把 `timestamp.apple.com` 劫持到 `198.18.x.x`（fake-ip）会让 `codesign --timestamp` 反复重试。给该域名加 **DIRECT** 规则或临时关 VPN；验收：`dig +short timestamp.apple.com` 返回真实 Apple IP |
 | 构建失败 | 版本号已改好，修完直接重跑 `pnpm dist` |
 | 资产缺失 / 体积异常 | 删掉 draft 重跑，不要手动补传（sha256 必须和包一致） |
-| 发布后才发现包坏了 | 按「撤回一个坏版本（零代码）」删 release / 改 pre-release；已下载的用户仍会安装，尽快发修复版；不回滚 tag |
+| 发布后才发现包坏了 | 按「撤回一个坏版本（零代码）」删 release（`--cleanup-tag` 连同 git tag 一起删）或改 pre-release（保留 tag）；已下载的用户仍会安装，尽快发修复版 |
+| 旧版本清理失败 / 想手动清理 | `pnpm release:prune --dry-run` 预览，`pnpm release:prune` 重跑；最多保留最新 5 个非 draft 版本，失败不影响已上线版本 |
 | 发布后很久没有自动更新 | 自动检查有 4 小时最小间隔，安装发生在退出时；让用户「帮助 → 检查更新…」立即检查，或等下一周期（ADR-0049） |
 | `latest.json` 一时还是旧版本 | GitHub 缓存，等几十秒重试；`publish:release` 已经内置轮询 |
 

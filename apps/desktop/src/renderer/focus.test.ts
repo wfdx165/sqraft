@@ -14,17 +14,28 @@ vi.stubGlobal("localStorage", {
 // 载入时越界的宽度要被夹回范围
 data.set("sqraft.panels.v1", JSON.stringify({ left: 100, right: 900 }));
 
-const { panelWidths, panelsUi, persistPanelWidths, setPanelWidth, togglePanels } = await import("./focus");
+const {
+  panelWidths,
+  panelsUi,
+  persistPanelWidths,
+  setPanelWidth,
+  togglePanel,
+  togglePanels,
+  toggleAgentPanel,
+  setAgentPanelOpen,
+  ensurePanelOpen,
+} = await import("./focus");
 
 beforeEach(() => {
   panelWidths.left = 300;
   panelWidths.right = 276;
-  panelsUi.open = true;
+  panelsUi.left = true;
+  panelsUi.right = true;
+  panelsUi.agent = true;
 });
 
 describe("面板宽度", () => {
   it("读回越界值时夹到范围里", () => {
-    // 模块初次载入已经执行过 loadWidths，这里直接验证同一套夹取规则
     setPanelWidth("left", 1000);
     expect(panelWidths.left).toBe(480);
     setPanelWidth("left", 10);
@@ -44,12 +55,55 @@ describe("面板宽度", () => {
 });
 
 describe("面板开关", () => {
-  it("一次收起、再一次展开", () => {
-    expect(panelsUi.open).toBe(true);
+  it("左右独立切换，互不影响", () => {
+    togglePanel("left");
+    expect(panelsUi).toEqual({ left: false, right: true, agent: true });
+    togglePanel("right");
+    expect(panelsUi).toEqual({ left: false, right: false, agent: true });
+    togglePanel("left");
+    expect(panelsUi).toEqual({ left: true, right: false, agent: true });
+  });
+
+  it("Agent 卡片独立切换，不影响左右面板", () => {
+    toggleAgentPanel();
+    expect(panelsUi).toEqual({ left: true, right: true, agent: false });
+    setAgentPanelOpen(true);
+    expect(panelsUi).toEqual({ left: true, right: true, agent: true });
+  });
+
+  it("全部面板只收起左栏与检查器，再展开恢复；Agent 卡片不受影响", () => {
+    togglePanel("left");
+    toggleAgentPanel();
+    expect(panelsUi).toEqual({ left: false, right: true, agent: false });
     togglePanels();
-    expect(panelsUi.open).toBe(false);
+    expect(panelsUi).toEqual({ left: false, right: false, agent: false });
     togglePanels();
-    expect(panelsUi.open).toBe(true);
+    expect(panelsUi).toEqual({ left: false, right: true, agent: false });
+  });
+
+  it("Agent 卡片展开时点全部面板，Agent 仍保持显示", () => {
+    expect(panelsUi).toEqual({ left: true, right: true, agent: true });
+    togglePanels();
+    expect(panelsUi).toEqual({ left: false, right: false, agent: true });
+  });
+
+  it("全部收起时再切左/右后，全部展开按最新记住的状态恢复", () => {
+    togglePanel("left");
+    togglePanels();
+    expect(panelsUi).toEqual({ left: false, right: false, agent: true });
+    ensurePanelOpen("left");
+    togglePanels();
+    expect(panelsUi).toEqual({ left: false, right: false, agent: true });
+    togglePanels();
+    expect(panelsUi).toEqual({ left: true, right: false, agent: true });
+  });
+
+  it("ensurePanelOpen 只展开指定一侧", () => {
+    panelsUi.left = false;
+    panelsUi.right = false;
+    panelsUi.agent = false;
+    ensurePanelOpen("right");
+    expect(panelsUi).toEqual({ left: false, right: true, agent: false });
   });
 
   it("收起不改变记住的宽度", () => {

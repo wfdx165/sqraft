@@ -8,6 +8,45 @@
 /** macOS 支持的两个架构；顺序固定，脚本输出与清单都按这个顺序。 */
 export const MAC_ARCHES = ["arm64", "x64"];
 
+/** GitHub Release 最多保留的版本数（非 draft 的正式版 + pre-release 计数，draft 不计） */
+export const RELEASE_RETENTION_COUNT = 5;
+
+/** 只认 `vX.Y.Z` 形式的发行 tag；异常 tag 返回 null，不参与保留计数与清理。 */
+export function parseReleaseTag(tagName) {
+  if (typeof tagName !== "string") return null;
+  const match = /^v(\d+)\.(\d+)\.(\d+)$/.exec(tagName.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * 选出要保留与要清理的 GitHub Release（纯函数）。
+ * - 非 draft 的 `vX.Y.Z` release（含 pre-release）按版本号降序；
+ * - 保留最新 `keep` 个，其余放入 `toDelete`；
+ * - draft 与异常 tag 不计数、不删除。
+ */
+export function selectReleasesToPrune(releases, keep = RELEASE_RETENTION_COUNT) {
+  const limit = Math.max(0, Math.trunc(keep));
+  const candidates = [];
+  for (const release of releases ?? []) {
+    if (!release || release.draft === true) continue;
+    const version = parseReleaseTag(release.tag_name);
+    if (!version) continue;
+    candidates.push({ release, version });
+  }
+  candidates.sort((left, right) => {
+    for (let index = 0; index < 3; index += 1) {
+      const diff = right.version[index] - left.version[index];
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  });
+  return {
+    kept: candidates.slice(0, limit).map(({ release }) => release),
+    toDelete: candidates.slice(limit).map(({ release }) => release),
+  };
+}
+
 /** electron-builder 的 macOS 输出目录：arm64 → `mac-arm64`，x64 → `mac`。 */
 export function macOutDirName(arch) {
   if (!MAC_ARCHES.includes(arch)) throw new Error(`未知架构 ${arch}`);

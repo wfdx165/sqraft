@@ -10,6 +10,8 @@ export const AGENT_TEXT = {
   rendererTimeout: "The renderer did not return a result in time.",
   sessionChanged:
     "The active document changed while the tool was running. Call app_state and retry on the tab you want to edit.",
+  backgroundScreenshot:
+    "The target document tab is in the background; screenshots need the visible canvas. Continue with other tools or finish and ask the user to switch back to that tab, then retry.",
   accountReadOnly:
     "Read-only mode: the account needs an online check before editing. Ask the user to reconnect, then retry.",
 } as const;
