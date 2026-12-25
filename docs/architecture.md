@@ -4,7 +4,7 @@
 
 ## 1. 总览
 
-Sqraft 是纯单机桌面应用（Electron 壳 + Vue 3 / Canvas 2D 渲染层），读写本地 `.sqraft` 文件，并把 `packages/ai-tools` 的工具定义作为 MCP Server 暴露给外部 agent。应用内不调用任何模型端点。架构的唯一主轴是：**一切编辑都是命令，一切消费方（GUI、AI、撤销重做、持久化）都走命令层**。
+Sqraft 是纯单机桌面应用（Electron 壳 + Vue 3 / Canvas 2D 渲染层），读写本地 `.sqraft` 文件，并把 `packages/ai-tools` 的工具定义作为 MCP Server 暴露给外部 agent；0.1.7 起应用内还提供 BYOK 的内置 Agent（多供应商，主进程调用模型，ADR-0054），与外部 MCP 共用同一套工具、执行器与撤销语义。架构的唯一主轴是：**一切编辑都是命令，一切消费方（GUI、AI、撤销重做、持久化）都走命令层**。
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -192,8 +192,8 @@ interface RenderBackend {
 
 - **顶部模块（`TopBar.vue`，34px，固定）**：Home 标签 + 文档标签 + `＋`，右端是保存状态胶囊（点击保存）、更新胶囊、面板开关、演示与 `⋯` 菜单。标签显示脏点与外部改动点，中键关闭、可拖拽排序、溢出横向滚动；`⌘W` 关当前标签（Home 上等于关窗）、`⌘⇧T` 恢复最近关闭、`⌘1..9` 按顺序激活（Home 算第 1 个）。上限 10 个文档标签，超出只弹 toast。文件级动作（新建 / 打开 / 另存为 / 导出）全在 `⋯` 与 `⌘K`。MCP 连接状态与 agent 清单仍是画布上方的浮动胶囊（带浮层，塞不进 34px）。细节见内部规格「多标签工作台」（`docs/specs/multi-tab.md`）。
 - **工具竖条（`ToolRail.vue`）**：40px 浮动玻璃条，贴在左栏右侧 12px，自上而下是拖动 / 编辑模式与八个绘图工具；左栏收起时跟着左移。原来的顶部浮动工具栏胶囊与溢出收纳（`fitBar` / `hiddenGroups`）已移除。
-- **左右面板可收起**：左栏（页面 / 组件 / 设计系统 / 图标）与右侧检查器仍是浮动玻璃卡，边缘 6px 热区拖宽（左 220–480、右 200–420，默认 300 / 276）。宽度存 `localStorage` 的 `sqraft.panels.v1`，收起状态不跨启动。
-- **面板开关**（ADR-0041、内部规格「面板开关」`docs/specs/panel-toggle.md`）：顶栏「已保存」与「演示」之间的图标按钮、`⌘\` 与视图菜单同一个动作——收起 / 展开双侧面板；收起时按钮强调色 + 浅底，无文档时禁用。窗口级、不按标签记、不跨启动；`Esc` 不管布局，演示也不改动它。
+- **左右面板可各自收起，Agent 独立左下角且可自由拖动**：左栏（页面 / 组件 / 设计系统 / 图标）与右侧检查器仍是浮动玻璃卡，边缘 6px 热区拖宽（左 220–480、右 200–420，默认 300 / 276）。宽度存 `localStorage` 的 `sqraft.panels.v1`，展开状态不跨启动。Agent 不在右栏页签内：它是画布区域左下角的独立浮动玻璃卡（`AgentPanel.vue`，默认显示；左栏展开时位于其右侧、左栏收起时贴左边缘），按住头部空白可自由拖到窗口任意位置（可越过顶栏/面板/画布）；顶栏 Agent 按钮 / 视图菜单 / `⌘⌥A`（`view.agent`）切换显隐；默认 360px 宽、工作区高度 60%（380–560px），左上角手柄可调宽高（宽 300–520、高 320–工作区 85%），位置与尺寸存 `sqraft.agent-panel.v1`（`x/y/width/height`，未拖动时 `x/y` 为空用默认左下角锚点）；隐藏时运行继续，顶栏按钮显示运行态点；Agent 完成且结果不可见（切标签 / 面板收起 / 窗口失焦）时弹 toast、顶栏按钮显示完成态绿点（按标签聚合未读，查看对应会话后清除），窗口未聚焦时另经 `main/agent-notify.ts` 发系统桌面通知（点击聚焦窗口、切到对应标签并展开面板；出错也提醒并标明失败，主动 Stop 不提醒）。消息列表只在接近底部（40px）时自动跟随流式输出，向上翻后停止强制滚动并显示悬浮「回到底部」按钮（有新内容时带小点），点击平滑到底并恢复跟随；切换标签 / 新会话仍直接定位到底部。层级 z-index 100，高于画布/面板/顶栏/提示条/设置/命令面板/右键菜单/导出对话框，低于演示模式（900）与快捷键全屏速查（200）；进入演示时自动隐藏 Agent。
+- **面板开关**（ADR-0041 经 ADR-0054 修订、内部规格「面板开关」`docs/specs/panel-toggle.md`）：顶栏面板按钮点击弹小菜单——「左侧面板」「右侧面板」（带勾选，只管左栏 / 检查器）与「全部面板」（只管理左栏与检查器：任一侧展开时显示「收起全部」，都收起时显示「展开全部」并恢复收起前状态；Agent 卡片不参与）；快捷键 `⌘⇧[` / `⌘⇧]` / `⌘\`，视图菜单同步三个命令；面板内不做收起按钮与画布边缘把手（Agent 卡片头部收起按钮与顶栏 Agent 开关独立控制 Agent）。窗口级、不按标签记、不跨启动；`Esc` 不管布局，演示也不改动它。Agent 底部操作区是一体化圆角玻璃输入坞（输入、模型胶囊、附件与发送/停止）。
 - **左栏 tab**（`页面 | 组件 | 设计系统 | 图标`）与右栏 tab（设计 / 原型）**按标签记忆**，随会话切换还原，不写盘。
 - **画布视口按标签记忆**：每标签记 `x / y / zoom`，首次激活走"切页即适配"，之后原样还原。始终只有一块 `CanvasView`，切标签重绑 `docStore` 并恢复视图。
 - **图层树**：所有有子元素的容器（画板 / 分组 / 组件 / 实例 / 插槽）都可折叠——单击整行 = 选中 + 切换折叠（`⇧` 多选只选中不切换），行首小三角展开时朝下、折叠时朝右；默认实例折叠、其它容器展开，状态存在 `ui.expandedLayers`（纯 UI，不进文档/撤销/磁盘），折叠不改变选区与画布选中框。
@@ -292,7 +292,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 
 ## 12. AI 层
 
-**单插槽：MCP**（见 ADR-0004）。应用把 `packages/ai-tools` 的工具定义挂在 MCP 协议上，外部 agent（Claude Code、Cursor 等）通过**本机 HTTP** 接入并驱动 Sqraft；应用自身不调用模型、不保存密钥。
+**两个消费方：外部 MCP 与内置 Agent**（ADR-0004 经 ADR-0054 修订）。应用把 `packages/ai-tools` 的工具定义挂在 MCP 协议上，外部 agent（Claude Code、Cursor 等）通过**本机 HTTP** 接入并驱动 Sqraft；0.1.7 起画布左下角可自由拖动、置顶的独立浮动卡片提供应用内对话式 Agent（不占右栏页签，默认显示）：主进程 `src/main/ai/` 自写协议适配（OpenAI-compatible / Anthropic Messages / Gemini generateContent，不引 SDK）经 `main/net/client.ts` 调用官方供应商（OpenCode Go、OpenAI、Anthropic、Google Gemini、DeepSeek、OpenRouter，固定官方地址）与多个自定义 OpenAI-compatible 供应商（任意 HTTP/HTTPS Base URL）；每家 Key 分别存主进程 `safeStorage` 密文（`userData/ai.json` v3，显式启用状态，默认未启用；v1/v2 自动迁移；设置里的「复制」经 `ai:copy-key` 由主进程解密后直接写系统剪贴板，明文不返回渲染层），模型目录与 models.dev 能力缓存 24h（`userData/ai-cache.json` v2），自定义模型能力可手动配置。内置 Agent 每个文档标签一条内存会话（不落盘、不进 `.sqraft`），模型返回的 tool_calls 复用同一套渲染层执行器、活动标签校验、只读拦截、单飞锁与画布反馈；每轮注入轻量环境（活动页 / 选区 / 严格 Token），按模型窗口 70%（`prompt + 预留输出`）压缩早期工具结果；视觉能力按 models.dev 元数据自动判定，未知/纯文本自动把 `screenshot` 降级为 `format:"text"`，视觉模型则把截图转成下一条 user 图片消息。内置 Agent 另有仅内置可用的本地文件上下文：`list_files` / `read_file` / `write_file`（`agentOnly`，不进外部 MCP 清单；`write_file` 只允许写当前文档同目录的 `design.md`），工作区根为当前已保存 `.sqraft` 所在目录（主进程 `workspace-roots.ts` 登记打开/保存过的目录），只接受工作区相对路径并在 realpath 后校验仍在根内，文本白名单 + 1MB 上限；同目录 `design.md`（或会话附加的同名文件）每轮通过 `readWorkspaceFile({ full: true })` 完整读取（≤1MB，不设固定字符/行数上限）并作为只读 UI 设计规范注入 system prompt；仅当当前模型上下文放不下时按 70% 窗口动态截断并提示，其他文件由 Agent 按需读取，根目录外文件由用户通过输入坞附件/拖入显式附加（只存会话内存）。输入坞附件支持图片、文本/HTML/MD、Word `.docx`、PPT `.pptx`、PDF `.pdf`：Word/PPT/PDF 经主进程 IPC `ai:extract-attachment` 交给独立 Electron `utilityProcess`（`main/ai/attachment-worker.ts` + `attachment-pool.ts`：串行排队、30 秒超时返回 `timeout`、应用退出终止；主进程事件循环不被同步解压/PDF 提取阻塞）解析为文本：`unpdf@1.9.1` 提取 PDF（CMap/标准字体来自固定版本 `pdfjs-dist@5.4.530`，经 `extraResources` 放到 `Resources/pdfjs/` 并由 worker 的本地 fs 工厂读取，支持中文/CID PDF）、`fflate` 解析 DOCX/PPTX Office XML；20MB/1MB/200 页/ZIP 体积限制；旧版 `.doc/.ppt`、加密/扫描 PDF、超时返回四语错误码；发送用户消息时渲染层将尚未注入的非 `design.md` 附件自动拼入请求（按模型上下文预算 25% 截断，剩余可用 `read_file @attached/<name>` 读取），不重复注入后续轮次；历史超过 70% 阈值时旧附件区块逐级压缩为元数据占位并重算 design.md 预算；解析中 chip 显示「解析中…」并禁用发送，解析计数按占位任务 id 记录、移除占位立即释放阻塞，旧解析结果丢弃。`design.md` 按钮发送固定指令走 Agent 对话与 `write_file` 链路；所有文件访问经主进程白名单 IPC（`ai:read-workspace-file` / `ai:list-workspace-files` / `ai:write-design-spec` / `ai:extract-attachment`，实现见 `main/ai/workspace-files.ts`、`main/ai/attachments.ts` + `main/ai/attachment-{service,pool,worker}.ts` 与 `renderer/agent-files.ts` + `renderer/agent-history.ts`），日志只记路径摘要、类型与元数据。
 
 接入链路（ADR-0026）：
 
@@ -303,7 +303,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 - 安全：只绑 `127.0.0.1`，拒绝带 `Origin` 的请求，`Host` 只接受本机；**无 token**——同机其他用户也能连，这是相对 Unix socket 的显式取舍；
 - 多客户端并存，所有工具调用进同一队列串行执行；单次调用 30s 超时；会话结束（`DELETE` / 过期）时排队中的调用直接丢弃；
 - **一次工具调用只执行一次**：渲染层的监听宿主登记在 `globalThis` 上，重复安装先摘掉旧监听，并按主进程分配的调用号去重（同号的重复投递静默丢弃）。dev 热更新会重新执行渲染层模块，少了这一层，旧实例的监听会和新实例一起处理同一条调用——`create_node` 会落两个节点（返回 id 之外多一个没有子节点的副本）；
-- **目标标签（`tabId`）**：除 `app_info` / `app_state` 外，所有工具都带必填 `tabId`，值取 `app_state` 的 `active.tabId`。渲染层在分派前校验：缺失、或不是当前活动标签（含已打开但未激活的标签、已关闭的 id）就整次调用报错、文档零改动——用户切过标签后，agent 拿着旧上下文继续写不会被静默落到"碰巧活动"的那份稿上。校验通过后这次调用钉住该标签：执行器、导入、导出、变更清单都绑在那一份 `DocStore` 上，中途再切标签也不会把写入带到别的文档（`import_svg` / 带图节点这类 `await` 期间尤其重要）；`screenshot` 依赖当前画布，切走后明确报错而不是截另一份稿；agent 报告写回所属标签，切回来时由 `activateTab` 恢复；
+- **目标标签（`tabId`）**：除 `app_info` / `app_state` / `search_icons` 与仅内置 Agent 的文件工具 `list_files` / `read_file` / `write_file` 外，所有工具都带必填 `tabId`，值取 `app_state` 的 `active.tabId`。渲染层在分派前校验：缺失、或不是当前活动标签（含已打开但未激活的标签、已关闭的 id）就整次调用报错、文档零改动——用户切过标签后，agent 拿着旧上下文继续写不会被静默落到"碰巧活动"的那份稿上。校验通过后这次调用钉住该标签：执行器、导入、导出、变更清单都绑在那一份 `DocStore` 上，中途再切标签也不会把写入带到别的文档（`import_svg` / 带图节点这类 `await` 期间尤其重要）；`screenshot` 依赖当前画布，切走后明确报错而不是截另一份稿；agent 报告写回所属标签，切回来时由 `activateTab` 恢复；
 - **参数契约**：执行器分派前按工具的 `input_schema` 校验，显式声明 `additionalProperties: false` 的层级出现未声明的键就整次调用失败——handler 不执行、不产生撤销步、文档零改动；错误点名键、路径（如 `effects[0].foo`）与该层可用参数，避免"返回 ok 但画布没动"。`oneOf` / `anyOf` 取最匹配的分支报错，没有 `additionalProperties` 的层级保持宽松；
 - 工具清单与执行器都在渲染进程（`@sqraft/ai-tools` 的唯一真源），主进程只转发；截图只取文档层画布，不含编辑器叠加层。
 
@@ -311,11 +311,11 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 
 **命令注册表与 ⌘K**：`shared/commands.ts` 是菜单、快捷键与命令面板共用的唯一 id 清单（渲染层动作 + 主进程命令）。面板五类结果——命令、页面、图层、Token、最近文件——由 `palette-search` / `palette-sources` 打分合并；图层 2 个字只扫活动页，3 个字起扩到全文并防抖；Token 结果跳到设计系统面板高亮。主进程命令经 `app:run-command` 校验 owner 后执行或转回渲染层。
 
-**设置聚合**（ADR-0037）：应用内模态 `SettingsHost.vue` 把语言、MCP、快捷键、高级（数据目录 / 日志 / 图片缓存）收进四个分类，左侧导航 + 右侧内容；四类用 `v-show` 常驻，切分类不重新挂载，MCP 检测每个会话只跑一次。旧入口（菜单「配置 MCP…」、欢迎页按钮、工具栏键位图标、固定 `⌘/`）都变成跳分类的深层链接，`shortcutUi.open` 因此删除、开合只有 `settingsUi` 一个真源。只聚合 UI：键位仍存渲染层 `localStorage`，语言与 MCP 端口仍在 `preferences.json`，没有新增偏好 IPC；高级里的日志与缓存动作复用 `app:run-command`。「关于」保持独立，数据目录从中移到「高级」。`file` 组那 7 条有默认键位但原先没显示的命令也补进键位表，`app` 组仍不显示。
+**设置聚合**（ADR-0037，0.1.7 新增 AI 分类）：应用内模态 `SettingsHost.vue` 把语言、账号、AI（左侧供应商列表 + 右侧配置详情：官方 Key / 复制已保存 Key / 测试连接 / 清除，自定义供应商名称、Base URL、可选 Key、模型与能力；Key 输入框始终掩码，原「显示 / 隐藏」按钮已换成「复制」）、网络、MCP、快捷键、高级（数据目录 / 日志 / 图片缓存）收进分类，左侧导航 + 右侧内容；各分类用 `v-show` 常驻，切分类不重新挂载，MCP 客户端检测因此每个会话只跑一次。旧入口（菜单「配置 MCP…」、欢迎页按钮、工具栏键位图标、固定 `⌘/`）都变成跳分类的深层链接，`shortcutUi.open` 因此删除、开合只有 `settingsUi` 一个真源。只聚合 UI：键位仍存渲染层 `localStorage`，语言与 MCP 端口仍在 `preferences.json`，没有新增偏好 IPC；高级里的日志与缓存动作复用 `app:run-command`。「关于」保持独立，数据目录从中移到「高级」。`file` 组那 7 条有默认键位但原先没显示的命令也补进键位表，`app` 组仍不显示。
 
 **操作日志**：会话创建、`tools/list`、每次 `tools/call` 的耗时与错误都以 `[mcp]` 单行写终端（info/warn → stdout，error → stderr）并追加到 `app.getPath("logs")/sqraft.log`（macOS `~/Library/Logs/Sqraft/`），不经 `console`。同一份日志还有两种来源：主进程事件标 `[app]`（生命周期、文件类 IPC、对话框），渲染层上报标 `[renderer]`（快捷键分发、保存链路、未捕获错误）——渲染层拿不到文件系统，只经 `app:log` 白名单通道发"事件 + 字段"。参数只记摘要——长字符串截断、`data:image` 折叠成类型与体积，规则单点在 `src/main/mcp/log.ts`；落盘与轮转（10MB × 10 个文件）在 `src/main/log-file.ts`，写失败静默降级为仅终端。身份来自客户端 `initialize` 的 `clientInfo`（如 `c1 claude-code/2.1`）。排障用的端口与进程信息写在 `userData/mcp.json`（0600），那不是客户端发现机制。帮助菜单的「打开日志目录」直接定位到日志。
 
-工具清单（v1）。除 `app_info` / `app_state` / `search_icons` 外，下表每个工具都要求 `tabId`（见上一条），参数按各自的 `input_schema` 校验：
+工具清单（v1）。除 `app_info` / `app_state` / `search_icons` 与仅内置 Agent 的 `list_files` / `read_file` / `write_file` 外，下表每个工具都要求 `tabId`（见上一条），参数按各自的 `input_schema` 校验；外部 MCP 清单不包含这 3 个 `agentOnly` 文件工具（仍 44 个）：
 
 | 工具 | 读/写 | 说明 |
 |---|---|---|
@@ -344,6 +344,9 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 | `insert_icon` | 写 | 按名字插入图标：`icon/<name>` 的 frame + 描边 path，可给 `pageId` / `parentId` / `size` / `x` / `y`；不认识的图标名返回先搜索的提示。一次调用一个撤销步 |
 | `screenshot` | 读 | 离屏重绘文档为 PNG（不含编辑器叠加层）；可选 `region` 只截文档坐标下的某块。`format="text"` 给纯文本替代视图：区域内节点的世界坐标、解析后的填充/描边颜色、文字与诊断（最多 200 个） |
 | `app_state` | 读 | 工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部标签与上限。文档类工具的 `tabId` 从这里取；与活动标签不一致的调用直接报错。agent 不能切标签、开文档、关标签；活动标签是 Home 时，文档类工具（含 `screenshot`、`export_as`）返回错误并列出已打开的标签名（ADR-0041） |
+| `list_files` | 读（仅内置 Agent） | 列出当前文档工作区根内的白名单文本文件相对路径与当前会话显式附加的文件名；忽略隐藏目录/文件、`.git`、`node_modules`、`out`/`dist`/`release` 与符号链接，最多 200 条、深度 4；不要求 `tabId`，不进外部 MCP 清单 |
+| `read_file` | 读（仅内置 Agent） | 读取工作区白名单 UTF-8 文本文件（≤ 1MB）或会话附加文件；`path` 为工作区相对路径或 `@attached/<name>`，可选 `startLine` / `endLine`（默认 500 行、单次最多 2000 行）；绝对路径、目录穿越与符号链接越界拒绝；不要求 `tabId` |
+| `write_file` | 写（仅内置 Agent） | 只允许写当前文档同目录的 `design.md`（其他路径拒绝）；整份覆盖、写前读取现有内容、原子写、≤ 1MB；未保存文档与只读账号拒绝；写入后刷新渲染层 design.md 上下文；不要求 `tabId` |
 
 **画布反馈**：写工具执行期间，画布在 UI 叠加层给这次调用的改动画青色虚线框——只取最外层节点（建一棵子树只描根框），页面本身不描（整页虚线没有信息量），`delete_node` 改描父容器（父容器是页面时同样跳过）；调用结束 480ms 淡出。顶部模块右端的 agent 状态胶囊（保存状态左侧）同时显示「客户端 · 工具名」，跨页或改动在视口外时多一个跳转按钮（切页 + 飞行定位到改动包围盒；跨页切页按 `activatePage` 既有规则清空选区，不额外选中改动节点；一次调用跨多页时只指向第一处改动），调用结束后残留 5 秒再回落到连接数。只读工具与失败的写调用都不碰画布，后者不留下"刚改了…"的字样。状态住在非响应式的 `renderer/canvas/agent-activity.ts`，因此不进 `RenderBackend`、不进导出，也不进 `screenshot`。
 
@@ -387,7 +390,7 @@ assets/            图片位图（按内容哈希命名，level: 0 不压缩）
 
 ## 16. 桌面壳与进程边界
 
-- **进程**：主进程（MCP 宿主、文件 IO、窗口/菜单/生命周期）＋ 渲染进程（文档真源、命令层、渲染器、AI 工具执行器）＋ preload（白名单桥）。主进程不持有 `DocState`。
+- **进程**：主进程（MCP 宿主、内置 Agent 模型客户端与 Key 存储、文件 IO、窗口/菜单/生命周期）＋ 渲染进程（文档真源、命令层、渲染器、AI 工具执行器、内置 Agent 会话循环）＋ preload（白名单桥）。主进程不持有 `DocState`。
 - **IPC**：通道名与请求/响应类型集中在 `shared/ipc`，preload 只暴露 `window.sqraft` 一个对象；渲染层拿不到 `require` 与任意 IPC。安全基线见 ADR-0019。
 - **文件**：主进程负责系统对话框、字节搬运、原子写与 mtime 比对；`.sqraft` 的序列化/解析/迁移只在渲染层。全手动保存，无自动写回、无崩溃恢复。另存为在写盘**之前**比对其它标签已占用的路径（`samePath`，macOS / Windows 忽略大小写）：命中就返回 `conflict`、不改文件，避免两个标签指向同一份稿、互相覆盖。
 - **窗口**：单窗口多标签（Home + 文档标签，ADR-0041）；**每次启动把窗口铺满它上次所在那块屏的工作区**（不是 macOS 全屏模式，菜单栏与 Dock 仍在）；`⌘W` 关闭当前标签、在 Home 上等于关窗，`⌘Q` 退出；多个脏标签时关窗/退出用一个聚合对话框（保存全部 / 全部不保存 / 取消），`CloseGuard` 的上报是 `{ anyDirty, activeName, activeDirty }`；单实例转发打开请求；窗口位置与最近列表存 `userData/preferences.json`。macOS 用 `hiddenInset` 标题栏（左上红绿灯 + 58px 留白 + 拖拽条）；Windows 用系统默认标题栏、菜单栏常显，应用内不留那段留白（ADR-0033），顶部模块在 Windows 上直接从 12px 起。快捷键在 Windows 上显示为 `Ctrl+Shift+Z` 形式，内部存储仍是同一套规范串。

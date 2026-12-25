@@ -13,6 +13,13 @@
   @fontsource-variable/geist-mono Copyright (c) Google LLC（SIL Open Font License 1.1）
   @sqraft/core / @sqraft/render / @sqraft/ai-tools  本项目自有包
 
+文档附件解析（PDF 文本提取）使用以下依赖：
+
+  unpdf          MIT，Copyright (c) 2023-PRESENT Johann Schopplich
+                 完整许可文本见同目录 licenses/unpdf-LICENSE
+  PDF.js (pdfjs-dist 5.4.530)  Apache License 2.0
+                 完整许可文本见同目录 licenses/pdfjs-dist-LICENSE
+
 字体文件（如随文档内嵌）按其各自的许可分发，具体字族的许可见字体文件内嵌说明。
 
 内置图标库（Lucide，ISC）

@@ -1,6 +1,6 @@
 {
   "name": "@sqraft/desktop",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Sqraft 桌面应用",
   "license": "Apache-2.0",
@@ -22,6 +22,7 @@
     "verify:pack": "node scripts/verify-pack.mjs",
     "release": "node scripts/release.mjs",
     "publish:release": "node scripts/release.mjs --publish-draft",
+    "release:prune": "node scripts/prune-releases.mjs",
     "check:readmes": "node scripts/check-readmes.mjs",
     "icons:build": "node scripts/build-icon-catalog.mjs",
     "stage:update": "node scripts/stage-update.mjs"
@@ -42,7 +43,9 @@
     "fflate": "0.8.3",
     "jsdom": "26.1.0",
     "jsonc-parser": "3.3.1",
+    "pdfjs-dist": "5.4.530",
     "typescript": "5.9.3",
+    "unpdf": "1.9.1",
     "vite": "6.4.5",
     "vitest": "2.1.9",
     "vue": "3.5.44"

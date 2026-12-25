@@ -1,6 +1,7 @@
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import vue from "@vitejs/plugin-vue";
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 /**
  * 三个入口各自独立构建：主进程、preload、渲染层。
@@ -18,7 +19,20 @@ const hardenedBuild = {
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
-    build: hardenedBuild,
+    build: {
+      ...hardenedBuild,
+      // 主入口 + 附件解析 utilityProcess 两个独立入口（解压 / PDF 提取不阻塞主进程事件循环）
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, "src/main/index.ts"),
+          "attachment-worker": resolve(__dirname, "src/main/ai/attachment-worker.ts"),
+        },
+        output: {
+          entryFileNames: "[name].js",
+          chunkFileNames: "chunks/[name]-[hash].js",
+        },
+      },
+    },
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

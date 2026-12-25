@@ -288,6 +288,8 @@ export interface ToolDefinition {
   description: string;
   input_schema: Record<string, unknown>;
   readonly?: boolean;
+  /** 只给内置 Agent 对话使用，不进入外部 MCP 工具清单 */
+  agentOnly?: boolean;
 }
 
 const rawTools: ToolDefinition[] = [
@@ -1106,6 +1108,46 @@ const rawTools: ToolDefinition[] = [
     },
   },
   {
+    name: "list_files",
+    description:
+      "列出当前文档所在工作区内的文本文件（相对路径），以及本会话用户显式附加的文件名。自动忽略 .git / node_modules / 隐藏目录 / 构建产物，受深度与数量限制。只读。",
+    readonly: true,
+    agentOnly: true,
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "read_file",
+    description:
+      "读取工作区内的文本文件（UTF-8，仅支持文本扩展名，单文件上限 1MB），或读取用户附加的文本文件。path 为工作区相对路径，或附加文件名 / `@attached/<name>`。默认最多返回 500 行，可用 startLine / endLine 分段读取。返回 JSON：{ok,path,content,startLine,endLine,totalLines,truncated}。只读。",
+    readonly: true,
+    agentOnly: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "工作区相对路径，或已附加文件名（@attached/<name>）" },
+        startLine: { type: "number", description: "起始行（1 起，默认 1）" },
+        endLine: { type: "number", description: "结束行（含，默认 startLine+499，单次最多 2000 行）" },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "write_file",
+    description:
+      "生成或更新当前文档同目录的 design.md（UI 设计规范文件）。只允许写 design.md，其他路径一律拒绝；写入前建议先 read_file 读取最新内容；整份覆盖、原子写、最大 1MB。未保存文档需先保存。",
+    agentOnly: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "固定为 design.md（可省略 ./ 前缀）" },
+        content: { type: "string", description: "完整 Markdown 内容" },
+      },
+      required: ["path", "content"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "app_state",
     description:
       "当前工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部打开的标签与上限。每个文档类工具都必须带 tabId（取这里的 active.tabId）：与活动标签不一致的调用直接报错，agent 不能切换或关闭标签。活动标签是 Home 时，文档类工具会报错。",
@@ -1113,8 +1155,18 @@ const rawTools: ToolDefinition[] = [
   },
 ];
 
-/** `app_info` / `app_state` 不作用于某一份文档，不需要 tabId。 */
-const TAB_FREE_TOOLS = new Set(["app_info", "app_state", "search_icons"]);
+/**
+ * 不需要 tabId 的工具：不作用于某一份文档的工具（app_info / app_state / search_icons），
+ * 以及只给内置 Agent 的本地文件工具（list_files / read_file / write_file）。
+ */
+const TAB_FREE_TOOLS = new Set([
+  "app_info",
+  "app_state",
+  "search_icons",
+  "list_files",
+  "read_file",
+  "write_file",
+]);
 
 /**
  * 所有文档类工具的第一个参数：目标标签 id。

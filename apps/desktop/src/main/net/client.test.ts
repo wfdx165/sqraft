@@ -92,7 +92,7 @@ describe("逐跳校验与重定向", () => {
     expect(seen).toEqual(["https://a.example/dir/file", "https://a.example/moved"]);
   });
 
-  it("跨 origin 重定向剥离 Authorization / Cookie，同源保留", async () => {
+  it("跨 origin 重定向剥离认证头与供应商 Key 头，同源保留", async () => {
     const seen: Array<Record<string, string> | undefined> = [];
     let hop = 0;
     const transport: Transport = async (url, options) => {
@@ -104,13 +104,23 @@ describe("逐跳校验与重定向", () => {
     };
     await requestStream(
       "https://a.example/start",
-      { headers: { Authorization: "Bearer secret", Cookie: "s=1", "X-Trace": "keep" } },
+      {
+        headers: {
+          Authorization: "Bearer secret",
+          Cookie: "s=1",
+          "x-api-key": "ant-secret",
+          "x-goog-api-key": "google-secret",
+          "X-Trace": "keep",
+        },
+      },
       transport,
     );
     expect(seen[0]?.Authorization).toBe("Bearer secret");
     expect(seen[1]?.Authorization).toBe("Bearer secret");
     expect(seen[2]?.Authorization).toBeUndefined();
     expect(seen[2]?.Cookie).toBeUndefined();
+    expect(seen[2]?.["x-api-key"]).toBeUndefined();
+    expect(seen[2]?.["x-goog-api-key"]).toBeUndefined();
     expect(seen[2]?.["X-Trace"]).toBe("keep");
   });
 

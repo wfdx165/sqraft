@@ -21,6 +21,7 @@
     "dist:resume": "pnpm --filter @sqraft/desktop run dist:resume",
     "release": "pnpm --filter @sqraft/desktop run release",
     "publish:release": "pnpm --filter @sqraft/desktop run publish:release",
+    "release:prune": "pnpm --filter @sqraft/desktop run release:prune",
     "stage:update": "pnpm --filter @sqraft/desktop run stage:update"
   },
   "engines": {

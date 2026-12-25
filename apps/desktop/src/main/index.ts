@@ -8,6 +8,8 @@ import { registerDocProtocol, registerDocSchemePrivileges } from "./doc-stream";
 import { registerImageCacheChannels } from "./image-cache";
 import { initProxy, registerNetworkChannels } from "./net/proxy";
 import { registerMcpChannels, shutdownMcp } from "./mcp";
+import { initAi, registerAiChannels, shutdownAi } from "./ai/service";
+import { registerAgentNotifyChannels } from "./agent-notify";
 import { acceptOpen, handleProtocolUrl, initAccount, registerAccountChannels, shutdownAccount } from "./account";
 import { logApp } from "./mcp/log";
 import { removeStaleCliLink } from "./mcp/setup";
@@ -19,6 +21,8 @@ import { initUpdater, installOnQuit, registerUpdateChannels, scheduleAutoCheck }
 import { restoreBounds } from "./window-state";
 
 app.setName("Sqraft");
+// Windows 系统通知要求 AppUserModelId 与安装器快捷方式（electron-builder appId）一致
+if (process.platform === "win32") app.setAppUserModelId("com.yjsoft.sqraft");
 // 自定义协议的权限声明必须早于 app ready
 registerDocSchemePrivileges();
 
@@ -247,11 +251,14 @@ app.whenReady().then(async () => {
   registerFileChannels();
   registerImageCacheChannels();
   registerNetworkChannels();
+  registerAiChannels();
+  registerAgentNotifyChannels();
   registerCloseChannels();
   registerMenuChannels();
   registerMcpChannels();
   registerAccountChannels();
   await initRecentFiles();
+  await initAi();
   // 代理必须在账号校验与更新器出网之前应用（ADR-0050）
   await initProxy();
   // 账号必须在建窗之前恢复：首帧就要知道是登录门、锁定页还是工作台
@@ -304,6 +311,7 @@ app.on("before-quit", () => {
   logApp("info", "before-quit");
   shutdownAccount();
   shutdownMcp();
+  shutdownAi();
 });
 
 app.on("window-all-closed", () => {

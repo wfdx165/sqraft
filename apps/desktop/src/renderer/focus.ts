@@ -1,11 +1,9 @@
 /**
- * 工作台的面板开关（ADR-0041）。
+ * 工作台的面板开关（ADR-0041 经 ADR-0054 修订）。
  *
  * - `panelWidths`：左右栏宽度，每台机器一份，存 `localStorage`（不需要 IPC）；
- * - `panelsUi`：左右面板是否展开。窗口级、不按标签记、**不跨启动记忆**。
- *
- * 只有一个开关：收起 / 展开双侧面板。没有单侧折叠，也没有"只剩画布"的二级模式——
- * 那个姿态交给演示（演示不可编辑，是另一件事）。
+ * - `panelsUi`：左右面板是否展开。窗口级、不按标签记、**不跨启动记忆**；
+ * - 「全部面板」收起时记住收起前的左右状态，再次展开时恢复（只存内存）。
  */
 import { reactive } from "vue";
 
@@ -56,10 +54,51 @@ export function persistPanelWidths(): void {
   }
 }
 
-/** 面板是否展开：重启总是展开，所以不落盘。 */
-export const panelsUi = reactive({ open: true });
+/** 面板是否展开：左栏、检查器、右下角 Agent 卡片；重启默认全部显示，所以不落盘。 */
+export const panelsUi = reactive({ left: true, right: true, agent: true });
 
-/** `⌘\`、视图菜单与顶栏按钮共用的唯一开关。 */
+/** 「全部面板」收起前记住的左栏 / 检查器状态（只在内存里）；Agent 卡片不参与。 */
+let remembered: { left: boolean; right: boolean } = { left: true, right: true };
+
+export function panelOpen(side: PanelSide): boolean {
+  return panelsUi[side];
+}
+
+export function setPanelOpen(side: PanelSide, open: boolean): void {
+  panelsUi[side] = open;
+  if (open) {
+    remembered = { left: panelsUi.left, right: panelsUi.right };
+  }
+}
+
+/** 单侧开关：只影响指定一侧。 */
+export function togglePanel(side: PanelSide): void {
+  setPanelOpen(side, !panelsUi[side]);
+}
+
+/** 只展开某一侧，不改变另一侧。 */
+export function ensurePanelOpen(side: PanelSide): void {
+  if (!panelsUi[side]) setPanelOpen(side, true);
+}
+
+export function setAgentPanelOpen(open: boolean): void {
+  panelsUi.agent = open;
+}
+
+/** 顶栏 Agent 按钮 / 视图菜单 / 快捷键：只切换左下角 Agent 卡片。 */
+export function toggleAgentPanel(): void {
+  setAgentPanelOpen(!panelsUi.agent);
+}
+
+/** `⌘\` / 视图菜单「全部面板」：只管理左栏与检查器；Agent 卡片不受影响。 */
 export function togglePanels(): void {
-  panelsUi.open = !panelsUi.open;
+  if (panelsUi.left || panelsUi.right) {
+    remembered = { left: panelsUi.left, right: panelsUi.right };
+    panelsUi.left = false;
+    panelsUi.right = false;
+    return;
+  }
+  const restore = remembered.left || remembered.right ? remembered : { left: true, right: true };
+  panelsUi.left = restore.left;
+  panelsUi.right = restore.right;
 }
