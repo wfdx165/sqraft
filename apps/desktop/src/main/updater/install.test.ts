@@ -127,7 +127,7 @@ describe("安装脚本", () => {
     expect(script).toContain('*" arm64 "*) GOT_ARCH=arm64');
   });
 
-  it("生成的脚本通过 /bin/sh 语法检查", () => {
+  it.skipIf(process.platform === "win32")("生成的脚本通过 /bin/sh 语法检查", () => {
     const script = buildInstallScript(scriptOptions({ expectedArch: "x64" }));
     const result = spawnSync("/bin/sh", ["-n"], { input: script, encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
@@ -135,7 +135,29 @@ describe("安装脚本", () => {
 });
 
 describe("Windows 安装脚本与回执", () => {
-  it("失败回执写纯版本号，不再写 JSON", () => {
+  it.skipIf(process.platform !== "win32")("生成的安装助手通过 PowerShell 语法解析", () => {
+    const paths = windowsInstallPathsOf("C:\\Users\\me\\AppData\\Roaming\\Sqraft", "0.2.0");
+    const script = buildWindowsInstallScript({
+      ...paths,
+      pid: 42,
+      version: "0.2.0",
+      installDir: "C:\\Users\\me\\AppData\\Local\\Programs\\Sqraft",
+      appExe: "C:\\Users\\me\\AppData\\Local\\Programs\\Sqraft\\Sqraft.exe",
+    });
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const command = [
+      `$source = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}'))`,
+      "$tokens = $null; $errors = $null",
+      "[System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors) | Out-Null",
+      "if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }",
+    ].join("; ");
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("失败回执记录版本与安装错误", () => {
     const paths = windowsInstallPathsOf("/tmp/userData", "0.2.0");
     const script = buildWindowsInstallScript({
       ...paths,
@@ -144,10 +166,16 @@ describe("Windows 安装脚本与回执", () => {
       installDir: "C:\\Program Files\\Sqraft",
       appExe: "C:\\Program Files\\Sqraft\\Sqraft.exe",
     });
-    expect(script).toContain("Set-Content -Path $failed -Value $version -Encoding UTF8");
-    expect(script).not.toContain("ConvertTo-Json");
-    // /D= 必须原样跟在 /S 后面（NSIS 规则）
-    expect(script).toContain('"/S /D=$installDir"');
+    expect(script).toContain(
+      "Set-Content -LiteralPath $failed -Value (@{ version = $version; error = $detail } | ConvertTo-Json -Compress) -Encoding UTF8",
+    );
+    // Visible installer (no /S); /D= remains the final NSIS argument.
+    expect(script).toContain('Start-Process -FilePath $installer -ArgumentList "/D=$installDir" -PassThru -Wait');
+    expect(script).not.toContain('"/S');
+    expect(script).toContain('Write-InstallLog "helper started version=$version pid=$appPid"');
+    expect(script).toContain('Write-InstallLog "installer exited code=$($p.ExitCode)"');
+    expect(script).toContain('Write-InstallLog "failed version=$version error=$detail"');
+    expect(script).toContain('Write-InstallLog "relaunch requested path=$appExe"');
   });
 
   it("parseFailedVersion 兼容纯文本与旧 JSON 回执", () => {
@@ -160,6 +188,6 @@ describe("Windows 安装脚本与回执", () => {
   it("跨平台清理路径：Windows 按版本定位安装器，其它回退 update.zip", () => {
     expect(updateArtifactPath("win32", "C:\\data", "0.2.0")).toMatch(/updates[\\/]Sqraft-0\.2\.0-windows-x64-setup\.exe$/);
     expect(updateArtifactPath("win32", "C:\\data", null)).toMatch(/updates[\\/]update\.zip$/);
-    expect(updateArtifactPath("darwin", "/data", "0.2.0")).toBe("/data/updates/update.zip");
+    expect(updateArtifactPath("darwin", "/data", "0.2.0")).toMatch(/[/\\]data[/\\]updates[/\\]update\.zip$/);
   });
 });

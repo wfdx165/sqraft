@@ -17,6 +17,7 @@ export interface LocalizedText {
 
 export interface ReconcileInput {
   currentVersion: string;
+  platform?: NodeJS.Platform;
   prefs: UpdatePreferences;
   /** 上次安装失败回执里的版本（`updates/install-failed.json` 的内容） */
   failedVersion: string | null;
@@ -36,7 +37,7 @@ export interface ReconcileResult {
   clearFailure: boolean;
   /** 需要展示的错误文案（未翻译）；正常为 null */
   message: LocalizedText | null;
-  /** 非空时弹一次"已回滚"提示（未翻译） */
+  /** 非空时弹一次安装失败 / 回滚提示（未翻译） */
   prompt: LocalizedText | null;
 }
 
@@ -67,10 +68,11 @@ const CLEAR_READY: Partial<UpdatePreferences> = {
 };
 
 export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
-  const { currentVersion, prefs, failedVersion, zipPresent } = input;
+  const { currentVersion, platform = "darwin", prefs, failedVersion, zipPresent } = input;
 
   // 1. 上次装坏了：先于"接管已下载包"处理，否则坏包会被重新认领
   if (failedVersion) {
+    const windows = platform === "win32";
     return {
       state: {
         ...idle(currentVersion),
@@ -81,8 +83,14 @@ export function reconcileOnStart(input: ReconcileInput): ReconcileResult {
       removeZip: true,
       removeArtifactVersion: failedVersion,
       clearFailure: true,
-      message: { key: "update.rollback", params: { failed: failedVersion, current: currentVersion } },
-      prompt: { key: "update.rollbackPrompt", params: { failed: failedVersion } },
+      message: {
+        key: windows ? "update.installFailed" : "update.rollback",
+        params: { failed: failedVersion, current: currentVersion },
+      },
+      prompt: {
+        key: windows ? "update.installFailedPrompt" : "update.rollbackPrompt",
+        params: { failed: failedVersion },
+      },
     };
   }
 

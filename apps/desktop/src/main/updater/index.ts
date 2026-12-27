@@ -4,7 +4,7 @@
  * - 启动后延迟 5 秒检查一次；运行期每 4 小时轮询一次，系统唤醒后补查；失败静默，只写日志。
  * - macOS：有新版本就后台下载 zip、校验 sha256，进入"已就绪"；
  *   退出时由 detached 脚本替换 `Sqraft.app`；就绪满 7 天提醒一次，永不强制重启。
- * - Windows：安装目录可写时同样下载校验、退出时静默安装；不可写（Program Files）退化为
+ * - Windows：安装目录可写时同样下载校验、退出时显示 NSIS 安装向导；不可写（Program Files）退化为
  *   只提示并引导去官网下载页。
  * - 开发态与其他平台：`mode: none`，连检查都不做。
  * - 不做 beta 通道、不做"跳过此版本"、不签名。
@@ -379,14 +379,21 @@ function showReminder(version: string): void {
     });
 }
 
-/** 回滚回执：只提示一次，状态已经在 reconcile 里清干净了。 */
-function showRollbackNotice(message: string): void {
+/** 安装失败 / 回滚回执：只提示一次，状态已经在 reconcile 里清干净了。 */
+function showUpdateFailureNotice(message: string, failedVersion: string): void {
   setTimeout(() => {
     void dialog.showMessageBox({
       type: "warning",
       buttons: [t("common.ok")],
       message,
-      detail: t("update.rollbackDetail", { version: app.getVersion(), path: join(updatesDir(), "install.log") }),
+      detail:
+        process.platform === "win32"
+          ? t("update.installFailedDetail", {
+              failed: failedVersion,
+              current: app.getVersion(),
+              path: join(updatesDir(), "install.log"),
+            })
+          : t("update.rollbackDetail", { version: app.getVersion(), path: join(updatesDir(), "install.log") }),
     });
   }, 1_500);
 }
@@ -413,8 +420,24 @@ export function installOnQuit(): void {
           version: state.latestVersion,
           installDir: support.appPath,
           appExe: process.execPath,
+        }, () => {
+          logApp("info", "update: windows installer helper started", { version: state.latestVersion });
+        }, (error) => {
+          try {
+            writeFileSync(
+              paths.failedPath,
+              JSON.stringify({ version: state.latestVersion, error: error.message }),
+              "utf8",
+            );
+          } catch {
+            // The application log is still useful if the receipt cannot be written.
+          }
+          logApp("error", "update: windows installer helper failed to start", {
+            version: state.latestVersion,
+            error: error.message,
+          });
         });
-        logApp("info", "update: windows installer spawned", { version: state.latestVersion });
+        logApp("info", "update: windows installer helper launch requested", { version: state.latestVersion });
         return;
       }
       spawnInstallerSync({
@@ -479,6 +502,7 @@ export async function initUpdater(): Promise<void> {
     prefs: updatePreferences(),
     failedVersion: await readFailedVersion(),
     zipPresent: await zipPresent(),
+    platform: process.platform,
     now: Date.now(),
   });
   state = reconciled.state;
@@ -503,7 +527,10 @@ export async function initUpdater(): Promise<void> {
   }
   if (reconciled.clearFailure) await rm(paths().failedPath, { force: true }).catch(() => undefined);
   if (reconciled.prompt) {
-    showRollbackNotice(t(reconciled.prompt.key, reconciled.prompt.params));
+    showUpdateFailureNotice(
+      t(reconciled.prompt.key, reconciled.prompt.params),
+      reconciled.removeArtifactVersion ?? "",
+    );
   }
 
   logApp("info", "update: initialized", {
