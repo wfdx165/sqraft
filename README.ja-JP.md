@@ -4,7 +4,7 @@
 
 > 軽量なデスクトップ向け UI デザインツール — ローカルの `.sqraft` ファイル、内蔵エージェント、外部エージェント向けの MCP。
 
-フレーム、コンポーネント、オートレイアウト、デザイントークン、グラデーションで UI を設計できます。同じ編集機能を **MCP** 経由で Claude Code や Cursor などのエージェントにも公開しており、自分の API キーで動くエージェントもアプリに内蔵しています。
+フレーム、コンポーネント、オートレイアウト、デザイントークン、グラデーションで UI を設計できます。同じ編集機能を **MCP** 経由で Claude Code や Grok Build などのエージェントにも公開しており、自分の API キーで動くエージェントもアプリに内蔵しています。
 
 公式サイト：[sqraft.design](https://sqraft.design/) · ソース：[GitHub](https://github.com/wfdx165/sqraft)
 
@@ -61,7 +61,7 @@
 
 ## AI と接続
 
-Sqraft での AI の使い方は 2 通りです。自分の API キーでアプリ内蔵のエージェントを使うか、Claude Code や Cursor などの外部 MCP クライアントを使うかです。
+Sqraft での AI の使い方は 2 通りです。自分の API キーでアプリ内蔵のエージェントを使うか、Claude Code や Grok Build などの外部 MCP クライアントを使うかです。
 
 ### 内蔵エージェント
 
@@ -109,7 +109,29 @@ claude mcp add --transport http sqraft http://127.0.0.1:7331/mcp
 </details>
 
 <details>
-<summary>Cursor / その他の mcpServers クライアント</summary>
+<summary>Grok Build</summary>
+
+Agents Window は `~/.cursor/mcp.json` を読み込みます（**MCP を設定…** パネルもここに書き込み、ターミナル TUI も互換性のために同じファイルを読み込みます）：
+
+```jsonc
+{
+  "mcpServers": {
+    "sqraft": { "url": "http://127.0.0.1:7331/mcp" }
+  }
+}
+```
+
+Grok Build ターミナル TUI（`grok`）は `~/.grok/config.toml` にも設定できます：
+
+```toml
+[mcp_servers.sqraft]
+url = "http://127.0.0.1:7331/mcp"
+```
+
+</details>
+
+<details>
+<summary>その他の mcpServers クライアント</summary>
 
 ```jsonc
 {

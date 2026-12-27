@@ -262,7 +262,7 @@ export interface McpSetupInfo {
   commandLine: string;
   /** OpenCode V2 形状（`mcp.servers`，type = remote） */
   opencodeJson: string;
-  /** Cursor `mcpServers` 形状（`url`，不需要 `type`） */
+  /** Grok Build（原 Cursor，Agents Window）`mcpServers` 形状（`url`，不需要 `type`） */
   cursorJson: string;
   /** VS Code Copilot 原生形状（`mcpServers` + `type:http`） */
   vscodeJson: string;
@@ -270,6 +270,8 @@ export interface McpSetupInfo {
   zedJson: string;
   /** Codex `config.toml` 片段 */
   codexToml: string;
+  /** Grok Build TUI `~/.grok/config.toml` 片段（`[mcp_servers.sqraft]`） */
+  grokToml: string;
 }
 
 /** 一条接入问题：message 已本地化，detail/existing 给排障与冲突展示。 */

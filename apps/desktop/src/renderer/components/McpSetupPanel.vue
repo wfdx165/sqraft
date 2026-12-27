@@ -56,6 +56,7 @@ const portDirty = computed(() => {
 const snippets = computed<Record<string, string>>(() => ({
   claude: info.value?.commandLine ?? "",
   codex: info.value?.codexToml ?? "",
+  grokToml: info.value?.grokToml ?? "",
   opencode: info.value?.opencodeJson ?? "",
   cursor: info.value?.cursorJson ?? "",
   vscode: info.value?.vscodeJson ?? "",
@@ -67,7 +68,8 @@ const snippetDefs = computed(() => [
   { id: "claude", label: "Claude Code（~/.claude.json）", text: snippets.value.claude },
   { id: "codex", label: "Codex（~/.codex/config.toml）", text: snippets.value.codex },
   { id: "opencode", label: "OpenCode（~/.config/opencode/opencode.json）", text: snippets.value.opencode },
-  { id: "cursor", label: "Cursor（~/.cursor/mcp.json）", text: snippets.value.cursor },
+  { id: "cursor", label: "Grok Build（~/.cursor/mcp.json）", text: snippets.value.cursor },
+  { id: "grok-tui", label: "Grok Build TUI（~/.grok/config.toml）", text: snippets.value.grokToml },
   { id: "vscode", label: "VS Code（~/.copilot/mcp-config.json）", text: snippets.value.vscode },
   { id: "zed", label: "Zed（~/.config/zed/settings.json）", text: snippets.value.zed },
   { id: "generic", label: t("mcp.genericUrl"), text: snippets.value.generic },

@@ -381,7 +381,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
 
   // MCP setup panel
   "mcp.title": "Configure MCP",
-  "mcp.lede": "External agents (Claude Code, OpenCode, Cursor, and others) connect to Sqraft through a local HTTP endpoint. The app must stay running.",
+  "mcp.lede": "External agents (Claude Code, OpenCode, Grok Build, and others) connect to Sqraft through a local HTTP endpoint. The app must stay running.",
   "mcp.endpoint": "Endpoint",
   "mcp.localOnly": "Listens on 127.0.0.1 only and has no credentials. Do not forward this address to another machine.",
   "mcp.status.loading": "Loading configuration…",
@@ -403,7 +403,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "mcp.agentCursorOff": "Off",
   "mcp.agentCursorHint": "When an external agent calls an MCP tool, a cyan cursor flies to the changed node on the canvas and clicks (reads scan the target; data-only calls pulse in place). It only appears in the app window and is never included in screenshots or exports; reduced motion falls back to a static highlight.",
   "mcp.genericUrl": "Generic URL",
-  "mcp.cursorPath": "Cursor (~/.cursor/mcp.json)",
+  "mcp.cursorPath": "Grok Build (~/.cursor/mcp.json)",
 
   "mcp.clients.redetect": "Re-check",
   "mcp.clients.title": "Clients",
@@ -445,7 +445,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "mcp.restart.claudeCode": "Run /mcp in Claude Code or restart it",
   "mcp.restart.codex": "Restart Codex",
   "mcp.restart.opencode": "Restart OpenCode",
-  "mcp.restart.cursor": "Restart Cursor",
+  "mcp.restart.cursor": "Restart Grok Build",
   "mcp.restart.vscode": "Run Reload Window in VS Code",
   "mcp.restart.zed": "Restart Zed",
 

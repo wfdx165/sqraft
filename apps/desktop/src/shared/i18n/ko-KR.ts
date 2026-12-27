@@ -381,7 +381,7 @@ export const koKR: Record<keyof typeof zhCN, string> = {
 
   // MCP 설정 패널
   "mcp.title": "MCP 설정",
-  "mcp.lede": "외부 agent(Claude Code, OpenCode, Cursor 등)는 로컬 HTTP 엔드포인트를 통해 Sqraft에 연결합니다. 앱을 실행 상태로 유지해야 합니다.",
+  "mcp.lede": "외부 agent(Claude Code, OpenCode, Grok Build 등)는 로컬 HTTP 엔드포인트를 통해 Sqraft에 연결합니다. 앱을 실행 상태로 유지해야 합니다.",
   "mcp.endpoint": "엔드포인트",
   "mcp.localOnly": "127.0.0.1만 수신하며 자격 증명이 없습니다. 이 주소를 다른 컴퓨터로 전달하지 마세요.",
   "mcp.status.loading": "설정을 불러오는 중…",
@@ -403,7 +403,7 @@ export const koKR: Record<keyof typeof zhCN, string> = {
   "mcp.agentCursorOff": "꺼짐",
   "mcp.agentCursorHint": "외부 에이전트가 MCP 도구를 호출하면 청록색 커서가 변경된 노드로 날아가 클릭합니다(읽기는 스캔, 데이터 전용 호출은 제자리 펄스). 앱 창 안에서만 보이며 스크린샷과 내보내기에는 포함되지 않습니다. 동작 줄이기 설정에서는 정적 하이라이트로 바뀝니다.",
   "mcp.genericUrl": "범용 URL",
-  "mcp.cursorPath": "Cursor(~/.cursor/mcp.json)",
+  "mcp.cursorPath": "Grok Build(~/.cursor/mcp.json)",
 
   "mcp.clients.redetect": "다시 감지",
   "mcp.clients.title": "클라이언트",
@@ -445,7 +445,7 @@ export const koKR: Record<keyof typeof zhCN, string> = {
   "mcp.restart.claudeCode": "Claude Code에서 /mcp를 실행하거나 재시작하세요",
   "mcp.restart.codex": "Codex 재시작",
   "mcp.restart.opencode": "OpenCode 재시작",
-  "mcp.restart.cursor": "Cursor 재시작",
+  "mcp.restart.cursor": "Grok Build 재시작",
   "mcp.restart.vscode": "VS Code에서 Reload Window 실행",
   "mcp.restart.zed": "Zed 재시작",
 

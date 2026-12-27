@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { ClientAdapter, ClientContext } from "./types";
 import { createFileAdapter, selectByEntry, type FileAdapterSpec } from "./file-adapter";
 import { resolveExecutable } from "./detect";
+import { statOrNull } from "./fs";
 
 const CURSOR_ENTRY = ["mcpServers", "sqraft"] as const;
 const VSCODE_ENTRY = ["mcpServers", "sqraft"] as const;
@@ -27,11 +28,15 @@ function vscodeDataDir(ctx: ClientContext): string {
 }
 
 function cursorSpec(ctx: ClientContext): FileAdapterSpec {
+  // Grok Build（原 Cursor）：桌面端 Agents Window 与 TUI 都读 ~/.cursor/mcp.json（TUI 兼容加载）
   const app =
     ctx.platform === "darwin"
-      ? ["/Applications/Cursor.app"]
+      ? ["/Applications/Grok Build.app", "/Applications/Cursor.app"]
       : ctx.platform === "win32"
-        ? [join(ctx.env.LOCALAPPDATA ?? join(ctx.home, "AppData", "Local"), "Programs", "cursor")]
+        ? [
+            join(ctx.env.LOCALAPPDATA ?? join(ctx.home, "AppData", "Local"), "Programs", "Grok Build"),
+            join(ctx.env.LOCALAPPDATA ?? join(ctx.home, "AppData", "Local"), "Programs", "cursor"),
+          ]
         : [];
   return {
     id: "cursor",
@@ -39,6 +44,13 @@ function cursorSpec(ctx: ClientContext): FileAdapterSpec {
     entryPath: CURSOR_ENTRY,
     valueFor: (url) => ({ url }),
     appPaths: () => app,
+    // TUI 官方兼容读取 ~/.cursor/mcp.json：只装了 TUI 时允许接入补建该目录
+    createConfigDir: true,
+    extraDetect: async (context) => {
+      const grokDir = await statOrNull(join(context.home, ".grok"));
+      if (grokDir?.isDirectory()) return true;
+      return (await resolveExecutable(["grok"], context)) !== null;
+    },
   };
 }
 

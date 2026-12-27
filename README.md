@@ -4,7 +4,7 @@
 
 > A lightweight UI design tool for desktop — local `.sqraft` files, a built-in Agent, and MCP for external agents.
 
-Use Sqraft to design interfaces with frames, components, auto layout, design tokens and gradients. It also exposes the same editing tools over **MCP** to Claude Code, Cursor and other agents, and ships with a built-in Agent that talks to model providers using your own API key.
+Use Sqraft to design interfaces with frames, components, auto layout, design tokens and gradients. It also exposes the same editing tools over **MCP** to Claude Code, Grok Build and other agents, and ships with a built-in Agent that talks to model providers using your own API key.
 
 Website: [sqraft.design](https://sqraft.design/) · Source: [GitHub](https://github.com/wfdx165/sqraft)
 
@@ -61,7 +61,7 @@ If you would rather not auto-update, **Help → Check for Updates…** checks ma
 
 ## Connect AI
 
-There are two ways to use AI with Sqraft: the built-in Agent inside the app with your own API keys, or external MCP clients such as Claude Code and Cursor.
+There are two ways to use AI with Sqraft: the built-in Agent inside the app with your own API keys, or external MCP clients such as Claude Code and Grok Build.
 
 ### Built-in Agent
 
@@ -109,7 +109,29 @@ claude mcp add --transport http sqraft http://127.0.0.1:7331/mcp
 </details>
 
 <details>
-<summary>Cursor / other mcpServers clients</summary>
+<summary>Grok Build</summary>
+
+Agents Window reads `~/.cursor/mcp.json` (the **Configure MCP…** panel writes there too; the Terminal UI reads the same file for compatibility):
+
+```jsonc
+{
+  "mcpServers": {
+    "sqraft": { "url": "http://127.0.0.1:7331/mcp" }
+  }
+}
+```
+
+The Grok Build Terminal UI (`grok`) can also be configured in `~/.grok/config.toml`:
+
+```toml
+[mcp_servers.sqraft]
+url = "http://127.0.0.1:7331/mcp"
+```
+
+</details>
+
+<details>
+<summary>Other mcpServers clients</summary>
 
 ```jsonc
 {

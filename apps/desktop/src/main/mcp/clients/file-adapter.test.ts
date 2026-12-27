@@ -147,6 +147,38 @@ describe("Cursor（文件 adapter）", () => {
     if (!result.ok) expect(result.issue.code).toBe("TARGET_MISSING");
     expect(await readdir(join(home, ".cursor")).catch(() => null)).toBeNull();
   });
+
+  it("仅装了 Grok Build TUI 时 attach 补建 ~/.cursor 并写入兼容配置", async () => {
+    const { home, cursor } = await env();
+    await mkdir(join(home, ".grok"));
+    await writeFile(join(home, ".grok", "config.toml"), "");
+
+    expect(await cursor.inspect()).toEqual({
+      detected: true,
+      target: null,
+      entry: "unknown",
+      url: null,
+      issue: null,
+    });
+
+    expect(await cursor.attach(URL)).toEqual({ ok: true });
+    const file = join(home, ".cursor", "mcp.json");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ mcpServers: { sqraft: { url: URL } } });
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect(await cursor.inspect()).toMatchObject({ detected: true, target: file, entry: "present", url: URL, issue: null });
+
+    expect(await cursor.detach()).toEqual({ ok: true });
+    expect(await cursor.inspect()).toMatchObject({ entry: "absent", url: null });
+  });
+
+  it("只有 ~/.cursor 目录但没有配置文件时正常创建 mcp.json", async () => {
+    const { home, cursor } = await env();
+    await mkdir(join(home, ".cursor"));
+    expect(await cursor.attach(URL)).toEqual({ ok: true });
+    expect(JSON.parse(await readFile(join(home, ".cursor", "mcp.json"), "utf8"))).toEqual({
+      mcpServers: { sqraft: { url: URL } },
+    });
+  });
 });
 
 describe("VS Code（文件 adapter）", () => {
@@ -259,5 +291,31 @@ describe("检测", () => {
     expect(await cursor.detect()).toBe(false);
     await mkdir(join(home, ".cursor"));
     expect(await cursor.detect()).toBe(true);
+  });
+
+  it("只装了 Grok Build TUI 时也检测到（~/.grok 目录或 grok 可执行文件）", async () => {
+    const viaConfig = await env();
+    expect(await viaConfig.cursor.detect()).toBe(false);
+    await mkdir(join(viaConfig.home, ".grok"));
+    await writeFile(join(viaConfig.home, ".grok", "config.toml"), "");
+    expect(await viaConfig.cursor.detect()).toBe(true);
+
+    const viaEmptyDir = await env();
+    await mkdir(join(viaEmptyDir.home, ".grok"));
+    expect(await viaEmptyDir.cursor.detect()).toBe(true);
+
+    const viaPlainFile = await env();
+    await writeFile(join(viaPlainFile.home, ".grok"), "not a directory");
+    expect(await viaPlainFile.cursor.detect()).toBe(false);
+
+    const viaCli = await env();
+    const bin = join(viaCli.home, "bin");
+    await mkdir(bin);
+    const exe = join(bin, "grok");
+    await writeFile(exe, "#!/bin/sh\n");
+    await chmod(exe, 0o755);
+    const ctx: ClientContext = { ...viaCli.ctx, env: { PATH: bin } };
+    const adapter = createFileAdapters(ctx).find((item) => item.id === "cursor")!;
+    expect(await adapter.detect()).toBe(true);
   });
 });

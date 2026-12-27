@@ -381,7 +381,7 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
 
   // MCP 設定パネル
   "mcp.title": "MCP を設定",
-  "mcp.lede": "外部 agent（Claude Code、OpenCode、Cursor など）はローカルの HTTP エンドポイント経由で Sqraft に接続します。アプリは起動したままにしてください。",
+  "mcp.lede": "外部 agent（Claude Code、OpenCode、Grok Build など）はローカルの HTTP エンドポイント経由で Sqraft に接続します。アプリは起動したままにしてください。",
   "mcp.endpoint": "エンドポイント",
   "mcp.localOnly": "127.0.0.1 のみをリッスンし、認証情報はありません。このアドレスを他のマシンに転送しないでください。",
   "mcp.status.loading": "設定を読み込み中…",
@@ -403,7 +403,7 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
   "mcp.agentCursorOff": "オフ",
   "mcp.agentCursorHint": "外部エージェントが MCP ツールを呼び出すと、シアンのカーソルが変更されたノードへ飛んでクリックします（読み取りはスキャン、データのみの呼び出しはその場でパルス）。アプリウィンドウ内にのみ表示され、スクリーンショットや書き出しには含まれません。視差効果を減らす設定では静的なハイライトになります。",
   "mcp.genericUrl": "汎用 URL",
-  "mcp.cursorPath": "Cursor（~/.cursor/mcp.json）",
+  "mcp.cursorPath": "Grok Build（~/.cursor/mcp.json）",
 
   "mcp.clients.redetect": "再検出",
   "mcp.clients.title": "クライアント",
@@ -445,7 +445,7 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
   "mcp.restart.claudeCode": "Claude Code で /mcp を実行するか再起動してください",
   "mcp.restart.codex": "Codex を再起動",
   "mcp.restart.opencode": "OpenCode を再起動",
-  "mcp.restart.cursor": "Cursor を再起動",
+  "mcp.restart.cursor": "Grok Build を再起動",
   "mcp.restart.vscode": "VS Code で Reload Window を実行",
   "mcp.restart.zed": "Zed を再起動",
 

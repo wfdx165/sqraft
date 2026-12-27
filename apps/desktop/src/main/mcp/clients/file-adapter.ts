@@ -5,7 +5,7 @@
  * 任何一步不满足就放弃，原文一个字节不动。
  */
 import { constants } from "node:fs";
-import { access, rm } from "node:fs/promises";
+import { access, mkdir, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { McpClientId } from "../../../shared/mcp-clients";
 import { backupClientConfig } from "./backup";
@@ -27,6 +27,11 @@ export interface FileAdapterSpec {
   appPaths?(ctx: ClientContext): string[];
   /** 额外检测（例如 OpenCode 的 CLI 存在） */
   extraDetect?(ctx: ClientContext): Promise<boolean>;
+  /**
+   * 已检测到客户端、但配置目录还没建时，attach 是否允许创建目标父目录。
+   * 默认 false：目标目录不存在按「客户端没装」处理，不替用户建目录。
+   */
+  createConfigDir?: boolean;
   /** 多份配置并存时的选择规则；默认优先含受管条目的那个 */
   select?(candidates: readonly ConfigCandidate[]): ConfigCandidate | null;
 }
@@ -109,12 +114,14 @@ export function createFileAdapter(spec: FileAdapterSpec, ctx: ClientContext): Cl
       if (!chosen) {
         // 复用上面已经扫过的候选，别为了一次 inspect 再 stat/parse 一遍
         const seen = await detectedFrom(list);
+        // 允许补建配置目录的客户端（如只装了 Grok Build TUI）：接入时自动建目录，不提示「先启动客户端」
+        const bootstrap = seen && spec.createConfigDir === true;
         return {
           detected: seen,
           target: null,
           entry: "unknown",
           url: null,
-          issue: seen ? { code: "TARGET_MISSING", detail: "config directory not found" } : null,
+          issue: seen && !bootstrap ? { code: "TARGET_MISSING", detail: "config directory not found" } : null,
         };
       }
       if (chosen.parseError) {
@@ -131,7 +138,28 @@ export function createFileAdapter(spec: FileAdapterSpec, ctx: ClientContext): Cl
     },
 
     async attach(url: string, options: { owned?: boolean } = {}): Promise<AttachOutcome> {
-      const chosen = pick(await candidates());
+      const list = await candidates();
+      let chosen = pick(list);
+      if (!chosen && spec.createConfigDir && (await detectedFrom(list))) {
+        const first = spec.configPaths(ctx)[0];
+        const dir = first ? dirname(expandHome(first, ctx.home)) : null;
+        if (dir) {
+          const existing = await statOrNull(dir);
+          if (!existing) {
+            try {
+              await mkdir(dir, { recursive: false });
+            } catch (error) {
+              // 并发 attach 可能先建好目录（EEXIST）：只要最终确实是目录就继续
+              if ((await statOrNull(dir))?.isDirectory() !== true) {
+                return { ok: false, issue: { code: "WRITE_FAILED", detail: `create config directory: ${String(error)}` } };
+              }
+            }
+          } else if (!existing.isDirectory()) {
+            return { ok: false, issue: { code: "WRITE_FAILED", detail: "config directory is not a directory" } };
+          }
+          chosen = pick(await candidates());
+        }
+      }
       if (!chosen) {
         return {
           ok: false,

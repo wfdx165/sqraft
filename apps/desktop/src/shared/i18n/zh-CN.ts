@@ -381,7 +381,7 @@ export const zhCN = {
 
   // MCP 配置面板
   "mcp.title": "配置 MCP",
-  "mcp.lede": "外部 agent（Claude Code、OpenCode、Cursor 等）通过本机 HTTP 端点连上 Sqraft。应用需要保持运行。",
+  "mcp.lede": "外部 agent（Claude Code、OpenCode、Grok Build 等）通过本机 HTTP 端点连上 Sqraft。应用需要保持运行。",
   "mcp.endpoint": "端点",
   "mcp.localOnly": "只监听 127.0.0.1，没有凭据；不要把这个地址转发到其他机器。",
   "mcp.status.loading": "读取配置中…",
@@ -403,7 +403,7 @@ export const zhCN = {
   "mcp.agentCursorOff": "已关闭",
   "mcp.agentCursorHint": "外部 agent 调用 MCP 工具时，画布上会出现一个青色光标飞到被改动的节点并点一下（只读调用做扫视，纯数据调用原地脉冲）。它只在应用窗口里可见，不进入截图和导出；系统开启「减弱动效」时自动改为静态高亮。",
   "mcp.genericUrl": "通用 URL",
-  "mcp.cursorPath": "Cursor（~/.cursor/mcp.json）",
+  "mcp.cursorPath": "Grok Build（~/.cursor/mcp.json）",
 
   "mcp.clients.redetect": "重新检测",
   "mcp.clients.title": "客户端",
@@ -445,7 +445,7 @@ export const zhCN = {
   "mcp.restart.claudeCode": "在 Claude Code 里执行 /mcp 或重启",
   "mcp.restart.codex": "重启 Codex",
   "mcp.restart.opencode": "重启 OpenCode",
-  "mcp.restart.cursor": "重启 Cursor",
+  "mcp.restart.cursor": "重启 Grok Build",
   "mcp.restart.vscode": "在 VS Code 里执行 Reload Window",
   "mcp.restart.zed": "重启 Zed",
 
