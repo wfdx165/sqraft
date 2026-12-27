@@ -143,8 +143,6 @@ export function updateStatusText(): string {
       return t("update.available", { version: updateUi.latestVersion ?? "" });
     case "incompatible":
       return t("update.incompatible", { version: updateUi.latestVersion ?? "", os: updateUi.minOS ?? "" });
-    case "waiting":
-      return t("update.waiting", { version: updateUi.latestVersion ?? "" });
     case "up-to-date":
       return t("update.upToDate");
     case "error":

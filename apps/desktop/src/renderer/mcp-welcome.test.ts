@@ -18,6 +18,7 @@ function info(overrides: Partial<McpSetupInfo> = {}): McpSetupInfo {
     vscodeJson: "{}",
     zedJson: "{}",
     codexToml: "",
+    grokToml: "",
     ...overrides,
   };
 }

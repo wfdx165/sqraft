@@ -75,7 +75,6 @@ describe("被阻断的阶段", () => {
     ].filter((phase) => isCheckBlocked(phase as Parameters<typeof isCheckBlocked>[0]));
     expect(blocked).toEqual([]);
     expect(isCheckBlocked("downloading")).toBe(true);
-    expect(isCheckBlocked("waiting")).toBe(true);
     expect(isCheckBlocked("ready")).toBe(true);
   });
 });

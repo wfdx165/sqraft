@@ -65,7 +65,7 @@ const LABEL_MATCHERS: ReadonlyArray<readonly [McpClientId, RegExp]> = [
   ["claude-code", /claude/i],
   ["codex", /codex/i],
   ["opencode", /opencode/i],
-  ["cursor", /cursor/i],
+  ["cursor", /cursor|grok/i],
   ["vscode", /vscode|copilot/i],
   ["zed", /zed/i],
 ];

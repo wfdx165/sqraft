@@ -112,11 +112,13 @@ export function collectSetupInfo(options: {
       null,
       2,
     ),
-    // Cursor 的入口不需要 type；Claude Code 的 entry 必须有 type，别把这段当通用片段
+    // Grok Build（原 Cursor，Agents Window）入口不需要 type；Claude Code 的 entry 必须有 type，别把这段当通用片段
     cursorJson: JSON.stringify({ mcpServers: { sqraft: { url } } }, null, 2),
     // VS Code 只写 Copilot 原生形状（旧 servers 路径 2027-02 移除）
     vscodeJson: JSON.stringify({ mcpServers: { sqraft: { type: "http", url } } }, null, 2),
     zedJson: JSON.stringify({ context_servers: { sqraft: { url } } }, null, 2),
     codexToml: `[mcp_servers.sqraft]\nurl = "${url}"\n`,
+    // Grok Build TUI 用 [mcp_servers.<name>]；与 Codex 同形，但各自独立一份，别混用文案
+    grokToml: `[mcp_servers.sqraft]\nurl = "${url}"\n`,
   };
 }

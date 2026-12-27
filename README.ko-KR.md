@@ -4,7 +4,7 @@
 
 > 가벼운 데스크톱 UI 디자인 도구 — 로컬 `.sqraft` 파일, 내장 에이전트, 외부 에이전트용 MCP.
 
-프레임, 컴포넌트, 오토 레이아웃, 디자인 토큰, 그라디언트로 인터페이스를 디자인합니다. 같은 편집 기능을 **MCP**로 Claude Code, Cursor 같은 에이전트에도 노출하며, 자신의 API 키로 동작하는 에이전트도 앱에 내장되어 있습니다.
+프레임, 컴포넌트, 오토 레이아웃, 디자인 토큰, 그라디언트로 인터페이스를 디자인합니다. 같은 편집 기능을 **MCP**로 Claude Code, Grok Build 같은 에이전트에도 노출하며, 자신의 API 키로 동작하는 에이전트도 앱에 내장되어 있습니다.
 
 공식 사이트: [sqraft.design](https://sqraft.design/) · 소스: [GitHub](https://github.com/wfdx165/sqraft)
 
@@ -61,7 +61,7 @@
 
 ## AI 연결
 
-Sqraft에서 AI를 쓰는 방법은 두 가지입니다. 앱 안에서 자신의 API 키로 내장 에이전트를 쓰거나, Claude Code나 Cursor 같은 외부 MCP 클라이언트를 연결합니다.
+Sqraft에서 AI를 쓰는 방법은 두 가지입니다. 앱 안에서 자신의 API 키로 내장 에이전트를 쓰거나, Claude Code나 Grok Build 같은 외부 MCP 클라이언트를 연결합니다.
 
 ### 내장 에이전트
 
@@ -109,7 +109,29 @@ claude mcp add --transport http sqraft http://127.0.0.1:7331/mcp
 </details>
 
 <details>
-<summary>Cursor / 기타 mcpServers 클라이언트</summary>
+<summary>Grok Build</summary>
+
+Agents Window는 `~/.cursor/mcp.json`을 읽습니다(**MCP 설정…** 패널도 여기에 쓰며, 터미널 TUI도 호환성을 위해 같은 파일을 읽습니다):
+
+```jsonc
+{
+  "mcpServers": {
+    "sqraft": { "url": "http://127.0.0.1:7331/mcp" }
+  }
+}
+```
+
+Grok Build 터미널 TUI(`grok`)는 `~/.grok/config.toml`에도 설정할 수 있습니다:
+
+```toml
+[mcp_servers.sqraft]
+url = "http://127.0.0.1:7331/mcp"
+```
+
+</details>
+
+<details>
+<summary>기타 mcpServers 클라이언트</summary>
 
 ```jsonc
 {

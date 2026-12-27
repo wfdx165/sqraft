@@ -4,7 +4,7 @@
 
 > 轻量的桌面 UI 设计工具 —— 本地 `.sqraft` 文件，应用内置 Agent，也能通过 MCP 接外部 agent。
 
-用 Sqraft 画界面：画板、组件、自动布局、设计 Token 和渐变。同一套编辑能力也通过 **MCP** 暴露给 Claude Code、Cursor 等 agent；应用里还内置了 Agent，填自己的 API Key 就能直接用模型改稿。
+用 Sqraft 画界面：画板、组件、自动布局、设计 Token 和渐变。同一套编辑能力也通过 **MCP** 暴露给 Claude Code、Grok Build 等 agent；应用里还内置了 Agent，填自己的 API Key 就能直接用模型改稿。
 
 官网：[sqraft.design](https://sqraft.design/) · 源码：[GitHub](https://github.com/wfdx165/sqraft)
 
@@ -61,7 +61,7 @@
 
 ## 接入 AI
 
-Sqraft 有两种用法：应用内置的 Agent（填自己的 API Key），或者用 Claude Code、Cursor 这类外部 MCP 客户端。
+Sqraft 有两种用法：应用内置的 Agent（填自己的 API Key），或者用 Claude Code、Grok Build 这类外部 MCP 客户端。
 
 ### 内置 Agent
 
@@ -109,7 +109,29 @@ claude mcp add --transport http sqraft http://127.0.0.1:7331/mcp
 </details>
 
 <details>
-<summary>Cursor / 其它 mcpServers 客户端</summary>
+<summary>Grok Build</summary>
+
+Agents Window 读取 `~/.cursor/mcp.json`（**配置 MCP…** 面板也写这里；终端 TUI 为兼容同样读取该文件）：
+
+```jsonc
+{
+  "mcpServers": {
+    "sqraft": { "url": "http://127.0.0.1:7331/mcp" }
+  }
+}
+```
+
+Grok Build 终端 TUI（`grok`）也可以写进 `~/.grok/config.toml`：
+
+```toml
+[mcp_servers.sqraft]
+url = "http://127.0.0.1:7331/mcp"
+```
+
+</details>
+
+<details>
+<summary>其它 mcpServers 客户端</summary>
 
 ```jsonc
 {

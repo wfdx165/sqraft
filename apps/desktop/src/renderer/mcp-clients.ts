@@ -12,7 +12,7 @@ export const MCP_CLIENT_LABELS: Record<McpClientId, string> = {
   "claude-code": "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   vscode: "VS Code",
   zed: "Zed",
 };

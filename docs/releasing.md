@@ -154,7 +154,7 @@ Windows 侧的同一套断言接在 `pnpm dist` 末尾（检查 `release/win-unp
 
 draft 阶段线上不可见（`/releases/latest` 仍指向上一个版本），此时**验证不了自动更新**。
 
-**上传失败怎么重试**（draft 已建好，别再跑 `release`）：
+**上传失败 / 中断怎么重试**：直接重新执行 `pnpm release`。同名 draft 会被复用——脚本会更新 draft 说明、跳过远端已完整上传（名称与大小一致）的资产，只补传缺失或未完成的；单个文件失败会自动重试 3 次（间隔 2s / 5s）。仍失败时 draft 会保留，修好网络后再跑一次即可续传。也可以手动兜底：
 
 ```bash
 gh release upload v<version> \
