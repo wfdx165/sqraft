@@ -67,13 +67,13 @@ export function reminderDelay(input: { readySince: number; now: number }): numbe
 }
 
 /**
- * 这些阶段不发起检查：正在下载、等空闲后再下载，或已就绪等重启（手动检查也一样）。
+ * 这些阶段不发起检查：正在下载，或已就绪等重启（手动检查也一样）。
  *
  * 轮询也要用它：就绪之后不可能再查出新版本（安装在退出时发生），
  * 继续排定时器只是空转。
  */
 export function isCheckBlocked(phase: UpdateState["phase"]): boolean {
-  return phase === "downloading" || phase === "waiting" || phase === "ready";
+  return phase === "downloading" || phase === "ready";
 }
 
 export interface CheckGateInput {

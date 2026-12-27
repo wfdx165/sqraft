@@ -47,6 +47,53 @@ export function selectReleasesToPrune(releases, keep = RELEASE_RETENTION_COUNT) 
   };
 }
 
+/**
+ * 预检遇到同名 release 时的分类（纯函数）：
+ * - none：不存在，正常新建 draft；
+ * - draft：存在且仍是 draft，重跑发版时续传补传；
+ * - published：已正式发布，同名不能重发。
+ */
+export function classifyExistingRelease(release) {
+  if (!release || release.exists !== true) return "none";
+  return release.isDraft === true ? "draft" : "published";
+}
+
+function remoteAssetIsComplete(expected, remote) {
+  if (!remote) return false;
+  if (typeof remote.state === "string" && remote.state !== "uploaded") return false;
+  if (typeof expected.size === "number") {
+    if (typeof remote.size !== "number" || remote.size !== expected.size) return false;
+  }
+  if (typeof expected.sha256 === "string" && expected.sha256) {
+    const remoteDigest =
+      typeof remote.digest === "string" ? remote.digest.replace(/^sha256:/i, "") : "";
+    if (remoteDigest && remoteDigest.toLowerCase() !== expected.sha256.toLowerCase()) return false;
+  }
+  return true;
+}
+
+/**
+ * 断点续传上传计划（纯函数）：远端 draft 里已有且完整的资产跳过，缺的 / 大小或摘要不符的补传。
+ * 入参 expected 可以是名称字符串或 `{ name, size?, sha256? }`；返回 `{ upload, skipped }` 名称数组，
+ * 顺序与 expected 一致。
+ */
+export function planResumeUploads(expected, remoteAssets = []) {
+  const remoteByName = new Map();
+  for (const asset of remoteAssets ?? []) {
+    if (asset && typeof asset.name === "string") remoteByName.set(asset.name, asset);
+  }
+  const upload = [];
+  const skipped = [];
+  for (const item of expected ?? []) {
+    const entry = typeof item === "string" ? { name: item } : item;
+    const name = entry?.name;
+    if (typeof name !== "string" || !name) continue;
+    if (remoteAssetIsComplete(entry, remoteByName.get(name))) skipped.push(name);
+    else upload.push(name);
+  }
+  return { upload, skipped };
+}
+
 /** electron-builder 的 macOS 输出目录：arm64 → `mac-arm64`，x64 → `mac`。 */
 export function macOutDirName(arch) {
   if (!MAC_ARCHES.includes(arch)) throw new Error(`未知架构 ${arch}`);

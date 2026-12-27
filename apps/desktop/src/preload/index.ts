@@ -10,6 +10,8 @@ import {
   type ExportSettings,
   type FetchImageResult,
   type FileStat,
+  type FontToEotRequest,
+  type FontToEotResult,
   type LanguageState,
   type McpCallRequest,
   type MenuState,
@@ -83,6 +85,10 @@ const api: SqraftApi = {
     agentCursor: () => ipcRenderer.invoke(CHANNELS.prefsAgentCursor) as Promise<boolean>,
     setAgentCursor: (enabled: boolean) =>
       ipcRenderer.invoke(CHANNELS.prefsSetAgentCursor, enabled === true) as Promise<boolean>,
+  },
+  font: {
+    toEot: (request: FontToEotRequest) =>
+      ipcRenderer.invoke(CHANNELS.fontToEot, request) as Promise<FontToEotResult>,
   },
   dialog: {
     unsaved: (names?: string[]) => ipcRenderer.invoke(CHANNELS.dialogUnsaved, names) as Promise<UnsavedChoice>,

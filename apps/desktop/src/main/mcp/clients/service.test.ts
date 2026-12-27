@@ -102,6 +102,24 @@ describe("接入服务", () => {
     expect(snap.clients[0]).toMatchObject({ state: "connected", sessions: 1 });
   });
 
+  it("Grok Build 的会话 label 归属到 cursor 预设", async () => {
+    const { deps } = await setup();
+    const cursor = new Fake("cursor");
+    const svc = createClientService(
+      {
+        ...deps,
+        sessions: () => [
+          { id: "c1", label: "c1 grok/0.1", connectedAt: 1 },
+          { id: "c2", label: "c1 cursor/1.0", connectedAt: 2 },
+          { id: "c3", label: "mystery", connectedAt: 3 },
+        ],
+      },
+      [cursor],
+    );
+    const snap = await svc.snapshot();
+    expect(snap.clients[0]).toMatchObject({ state: "connected", sessions: 2 });
+  });
+
   it("接入成功写清单并刷新状态", async () => {
     const { service, cursor } = await setup();
     const result = await service.attach("cursor");

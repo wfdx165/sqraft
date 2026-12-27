@@ -98,6 +98,33 @@ export interface ExportMatrixRequest {
   settings: ExportSettings;
 }
 
+/** 字体嵌入（R21）：把 TTF/OTF/WOFF/WOFF2/字体集 face 转成 PPTX 的 EOT（fntdata）。 */
+export interface FontToEotInput {
+  family: string;
+  weight: number;
+  italic: boolean;
+  /** 直接提供字节（文档内嵌字体 / Geist）；缺省时主进程按族名匹配系统字体 */
+  bytes?: Uint8Array;
+  faceIndex?: number;
+}
+
+export interface FontToEotItem {
+  family: string;
+  weight: number;
+  italic: boolean;
+  ok: boolean;
+  fntdata?: Uint8Array;
+  reason?: string;
+}
+
+export interface FontToEotRequest {
+  items: FontToEotInput[];
+}
+
+export interface FontToEotResult {
+  results: FontToEotItem[];
+}
+
 export type ExportMatrixResult =
   | { status: "ok"; path: string; name: string; count: number }
   | { status: "canceled" }
@@ -235,7 +262,7 @@ export interface McpSetupInfo {
   commandLine: string;
   /** OpenCode V2 形状（`mcp.servers`，type = remote） */
   opencodeJson: string;
-  /** Cursor `mcpServers` 形状（`url`，不需要 `type`） */
+  /** Grok Build（原 Cursor，Agents Window）`mcpServers` 形状（`url`，不需要 `type`） */
   cursorJson: string;
   /** VS Code Copilot 原生形状（`mcpServers` + `type:http`） */
   vscodeJson: string;
@@ -243,6 +270,8 @@ export interface McpSetupInfo {
   zedJson: string;
   /** Codex `config.toml` 片段 */
   codexToml: string;
+  /** Grok Build TUI `~/.grok/config.toml` 片段（`[mcp_servers.sqraft]`） */
+  grokToml: string;
 }
 
 /** 一条接入问题：message 已本地化，detail/existing 给排障与冲突展示。 */
@@ -360,7 +389,6 @@ export interface CloseRequest {
  * 更新器阶段：`dev` / `unsupported` 都不发请求。
  * `available` = 只提示新版本、引导去下载页（Windows，或关闭了自动下载）。
  * `incompatible` = 新版本要求更高的 macOS；当前系统停在可用版本，不下载。
- * `waiting` = 已发现新版本，等窗口失焦后再开始自动下载。
  */
 export type UpdatePhase =
   | "dev"
@@ -370,7 +398,6 @@ export type UpdatePhase =
   | "up-to-date"
   | "available"
   | "incompatible"
-  | "waiting"
   | "downloading"
   | "ready"
   | "error";
@@ -719,6 +746,10 @@ export interface SqraftApi {
     /** 批量 stat 已保存的文档：外部改动检测只查 mtime，不读内容 */
     stat(paths: string[]): Promise<FileStat[]>;
   };
+  font: {
+    /** 把候选字体转成 EOT（fntdata）；系统字体来源由主进程按族名解析 */
+    toEot(request: FontToEotRequest): Promise<FontToEotResult>;
+  };
   dialog: {
     /**
      * 未保存确认框。`names` 给 1 个时问"这个文档"，给多个时问聚合的"保存全部 / 全部不保存"。
@@ -933,6 +964,7 @@ export const CHANNELS = {
   fileExport: "file:export",
   fileExportMatrix: "file:export-matrix",
   fileExportSettings: "file:export-settings",
+  fontToEot: "font:to-eot",
   prefsGradientPresets: "prefs:gradient-presets",
   prefsSetGradientPresets: "prefs:set-gradient-presets",
   prefsAgentCursor: "prefs:agent-cursor",

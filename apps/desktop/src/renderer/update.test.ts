@@ -49,7 +49,6 @@ describe("更新横幅", () => {
       "idle",
       "checking",
       "up-to-date",
-      "waiting",
       "downloading",
       "error",
     ];
