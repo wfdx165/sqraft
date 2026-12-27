@@ -81,7 +81,7 @@ mac:
       arch:
         - arm64
         - x64
-# Windows：只出 x64 的 NSIS 安装器。未签名，本版也不做静默升级（ADR-0033）。
+# Windows：只出 x64 的 NSIS 安装器。未签名；自动更新退出后显示 NSIS 向导。
 win:
   icon: build/icon.ico
   target:
