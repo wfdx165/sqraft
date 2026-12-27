@@ -8,6 +8,7 @@ import {
   type ExportMatrixResult,
   type ExportSettings,
   type FileStat,
+  type FontToEotRequest,
   type OpenFileResult,
   type OverwriteChoice,
   type RecentThumbnailRequest,
@@ -47,6 +48,7 @@ import { getLanguagePreference, getLocale, setMainLanguage, t } from "./i18n";
 import { isLanguagePreference } from "../shared/i18n";
 import { normalizeExportSettings } from "./preferences";
 import { performExportFile } from "./export-file";
+import { toEotFonts } from "./font-embed";
 import { rebuildMenu } from "./menu";
 import { isLocked, isSignedIn } from "./account";
 import { rememberWorkspacePath } from "./workspace-roots";
@@ -434,6 +436,8 @@ export function registerFileChannels(): void {
     logApp("info", "dialog/overwrite choice", { choice });
     return choice;
   });
+
+  ipcMain.handle(CHANNELS.fontToEot, async (_event, request: FontToEotRequest) => toEotFonts(request));
 
   ipcMain.handle(CHANNELS.dialogError, async (event, message: string) => {
     const window = windowOf(event.sender);

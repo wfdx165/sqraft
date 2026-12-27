@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createEmptyDoc, createNode } from "@sqraft/core";
 import {
+  defaultPptxExportOptions,
+  formatPptxSize,
+  IDLE_FONT_PREPARATION,
+  mergePptxPreflightFonts,
   normalizePptxRatio,
   pptxDialogPages,
+  pptxPreflight,
   reconcilePptxDialog,
   reorderPptxPages,
   selectedPptxPageIds,
@@ -82,5 +87,144 @@ describe("PPTX 导出对话框纯逻辑", () => {
     expect(normalizePptxRatio("follow", mixed)).toBe("16:9");
     expect(normalizePptxRatio("follow", [])).toBe("16:9");
     expect(normalizePptxRatio("4:3", mixed)).toBe("4:3");
+  });
+});
+
+describe("PPTX 导出对话框：导出方式与预检", () => {
+  const measure = (text: string): number => [...text].length * 10;
+
+  function docWithContent() {
+    const { doc, ids } = docWithPages();
+    const [a] = ids;
+    const rect = createNode("rect", {
+      name: "矩形",
+      parentId: a,
+      width: 100,
+      height: 50,
+      style: { fill: { value: "#ff0000" } },
+    });
+    const blur = createNode("rect", {
+      name: "模糊卡片",
+      parentId: a,
+      width: 100,
+      height: 50,
+      style: { fill: { value: "#ffffff" }, effects: [{ type: "layer-blur", visible: true, radius: 4 }] },
+    });
+    const text = createNode("text", {
+      name: "标题",
+      parentId: a,
+      width: 200,
+      height: 40,
+      text: "Hello",
+      style: { fontSize: 20 },
+    });
+    for (const node of [rect, blur, text]) {
+      doc.nodes[node.id] = node;
+      doc.nodes[a]!.children.push(node.id);
+    }
+    return { doc, ids };
+  }
+
+  it("默认选项：可编辑 + 不嵌入字体（每次打开恢复默认）", () => {
+    expect(defaultPptxExportOptions()).toEqual({ mode: "editable", embedFonts: false });
+    // 返回新对象，调用方修改不会污染后续默认值
+    const first = defaultPptxExportOptions();
+    first.mode = "image";
+    expect(defaultPptxExportOptions().mode).toBe("editable");
+  });
+
+  it("预检与导出共用规划：统计原生 / 栅格 / 回退清单；未选页面返回 null", () => {
+    const { doc, ids } = docWithContent();
+    expect(pptxPreflight({ doc, pageIds: [], ratio: "16:9", measure })).toBeNull();
+    const preflight = pptxPreflight({ doc, pageIds: [ids[0]!], ratio: "16:9", measure })!;
+    expect(preflight.nativeCount).toBe(2);
+    expect(preflight.rasterCount).toBe(1);
+    expect(preflight.fallbackEntries).toEqual([
+      expect.objectContaining({ pageId: ids[0], nodeName: "模糊卡片", reason: "blur", rasterized: true }),
+    ]);
+    expect(preflight.fontFallbackFamilies).toEqual(["Geist Variable"]);
+    expect(preflight.toEmbed).toEqual([]);
+    expect(preflight.plan.pages).toHaveLength(1);
+    // 预检不修改文档
+    expect(doc.nodes[ids[0]!]!.children).toHaveLength(3);
+  });
+
+  it("勾选页面变化后预检数字随页序 / 选择变化；开启嵌入给出候选与预估体积", () => {
+    const { doc, ids } = docWithContent();
+    const second = createNode("rect", {
+      name: "B 页矩形",
+      parentId: ids[1],
+      width: 50,
+      height: 50,
+      style: { fill: { value: "#00ff00" } },
+    });
+    doc.nodes[second.id] = second;
+    doc.nodes[ids[1]!]!.children.push(second.id);
+    const onlyB = pptxPreflight({ doc, pageIds: [ids[1]!], ratio: "16:9", measure })!;
+    expect(onlyB.nativeCount).toBe(1);
+    expect(onlyB.rasterCount).toBe(0);
+    expect(onlyB.fallbackEntries).toEqual([]);
+    expect(onlyB.fontFallbackFamilies).toEqual([]);
+
+    const embedded = pptxPreflight({ doc, pageIds: [ids[0]!], ratio: "16:9", embedFonts: true, measure })!;
+    expect(embedded.fontFallbackFamilies).toEqual([]);
+    expect(
+      embedded.toEmbed.map((font) => ({ family: font.family, source: font.source })),
+    ).toEqual([
+      { family: "Geist Variable", source: "geist" },
+      { family: "PingFang SC", source: "system" },
+    ]);
+    // 嵌入开启时最终字体回退以异步准备结果为准（见 merge 测试）
+    const checking = mergePptxPreflightFonts(
+      embedded,
+      { ...IDLE_FONT_PREPARATION, status: "checking", key: "k" },
+      true,
+    );
+    expect(checking).toEqual({
+      checking: true,
+      fontFallbackFamilies: [],
+      fontsToEmbed: ["Geist Variable", "PingFang SC"],
+      estimatedBytes: 0,
+    });
+    const ready = mergePptxPreflightFonts(
+      embedded,
+      {
+        status: "ready",
+        key: "k",
+        failedFamilies: ["PingFang SC"],
+        embeddedFamilies: ["Geist Variable"],
+        embeddedBytes: 123456,
+      },
+      true,
+    );
+    expect(ready).toEqual({
+      checking: false,
+      fontFallbackFamilies: ["PingFang SC"],
+      fontsToEmbed: ["Geist Variable"],
+      estimatedBytes: 123456,
+    });
+    // 未开启嵌入时沿用规划器的回退清单
+    expect(mergePptxPreflightFonts(embedded, { ...IDLE_FONT_PREPARATION }, false)).toEqual({
+      checking: false,
+      fontFallbackFamilies: [],
+      fontsToEmbed: [],
+      estimatedBytes: 0,
+    });
+    expect(mergePptxPreflightFonts(null, { ...IDLE_FONT_PREPARATION }, true)).toEqual({
+      checking: false,
+      fontFallbackFamilies: [],
+      fontsToEmbed: [],
+      estimatedBytes: 0,
+    });
+
+    // follow 在尺寸不一致时不可用：规划返回 null，不崩
+    expect(pptxPreflight({ doc, pageIds: [ids[0]!, ids[1]!], ratio: "follow", measure })).toBeNull();
+  });
+
+  it("体积显示格式", () => {
+    expect(formatPptxSize(0)).toBe("0 KB");
+    expect(formatPptxSize(2048)).toBe("2 KB");
+    expect(formatPptxSize(3 * 1024 * 1024)).toBe("3.0 MB");
+    expect(formatPptxSize(512)).toBe("512 B");
   });
 });

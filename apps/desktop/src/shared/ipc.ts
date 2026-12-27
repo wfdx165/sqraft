@@ -98,6 +98,33 @@ export interface ExportMatrixRequest {
   settings: ExportSettings;
 }
 
+/** 字体嵌入（R21）：把 TTF/OTF/WOFF/WOFF2/字体集 face 转成 PPTX 的 EOT（fntdata）。 */
+export interface FontToEotInput {
+  family: string;
+  weight: number;
+  italic: boolean;
+  /** 直接提供字节（文档内嵌字体 / Geist）；缺省时主进程按族名匹配系统字体 */
+  bytes?: Uint8Array;
+  faceIndex?: number;
+}
+
+export interface FontToEotItem {
+  family: string;
+  weight: number;
+  italic: boolean;
+  ok: boolean;
+  fntdata?: Uint8Array;
+  reason?: string;
+}
+
+export interface FontToEotRequest {
+  items: FontToEotInput[];
+}
+
+export interface FontToEotResult {
+  results: FontToEotItem[];
+}
+
 export type ExportMatrixResult =
   | { status: "ok"; path: string; name: string; count: number }
   | { status: "canceled" }
@@ -717,6 +744,10 @@ export interface SqraftApi {
     /** 批量 stat 已保存的文档：外部改动检测只查 mtime，不读内容 */
     stat(paths: string[]): Promise<FileStat[]>;
   };
+  font: {
+    /** 把候选字体转成 EOT（fntdata）；系统字体来源由主进程按族名解析 */
+    toEot(request: FontToEotRequest): Promise<FontToEotResult>;
+  };
   dialog: {
     /**
      * 未保存确认框。`names` 给 1 个时问"这个文档"，给多个时问聚合的"保存全部 / 全部不保存"。
@@ -931,6 +962,7 @@ export const CHANNELS = {
   fileExport: "file:export",
   fileExportMatrix: "file:export-matrix",
   fileExportSettings: "file:export-settings",
+  fontToEot: "font:to-eot",
   prefsGradientPresets: "prefs:gradient-presets",
   prefsSetGradientPresets: "prefs:set-gradient-presets",
   prefsAgentCursor: "prefs:agent-cursor",
