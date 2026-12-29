@@ -693,6 +693,42 @@ export interface AiWorkspaceWriteResult {
   mtimeMs?: number;
 }
 
+export interface AiWorkspaceAttachmentFile {
+  /** 工作区相对路径，分隔符统一为 `/` */
+  path: string;
+  kind: import("./ai-files").AiAttachmentEntryKind;
+  size: number;
+}
+
+export interface AiWorkspaceAttachmentListResult {
+  ok: boolean;
+  error?: string;
+  files: AiWorkspaceAttachmentFile[];
+  /** 超过数量上限或扫描预算被截断（仍可能还有未列出的文件） */
+  truncated?: boolean;
+}
+
+export interface AiWorkspaceAttachmentReadInput {
+  root: string;
+  path: string;
+}
+
+export interface AiWorkspaceAttachmentReadResult {
+  ok: boolean;
+  error?: string;
+  code?: import("./ai-files").AiAttachmentErrorCode;
+  kind?: import("./ai-files").AiAttachmentEntryKind;
+  /** 规范化后的工作区相对路径 */
+  path?: string;
+  /** 文本原文或文档提取文本 */
+  content?: string;
+  pages?: number;
+  truncated?: boolean;
+  size?: number;
+  /** 仅图片：原始字节（主进程限制 20MB） */
+  bytes?: Uint8Array;
+}
+
 export interface AiExtractAttachmentInput {
   name: string;
   bytes: Uint8Array;
@@ -837,6 +873,10 @@ export interface SqraftApi {
     readWorkspaceFile(input: AiWorkspaceReadInput): Promise<AiWorkspaceReadResult>;
     /** 列出当前工作区内的文本文件（忽略隐藏目录与 node_modules） */
     listWorkspaceFiles(root: string): Promise<AiWorkspaceListResult>;
+    /** 列出当前工作区内可被 @ 引用的附件文件（图片 / 文本 / PDF / DOCX / PPTX；6 层 / 500 个上限） */
+    listWorkspaceAttachments(root: string): Promise<AiWorkspaceAttachmentListResult>;
+    /** 读取一个工作区附件：文本返回原文，文档在主进程解析为文本，图片返回原始字节 */
+    readWorkspaceAttachment(input: AiWorkspaceAttachmentReadInput): Promise<AiWorkspaceAttachmentReadResult>;
     /** 仅允许写工作区根目录下的 design.md（原子写） */
     writeDesignSpec(root: string, content: string): Promise<AiWorkspaceWriteResult>;
     /** 解析附件二进制（PDF / DOCX / PPTX）为文本，只在内存中处理 */
@@ -1027,6 +1067,8 @@ export const CHANNELS = {
   aiFetchModels: "ai:fetch-models",
   aiReadWorkspaceFile: "ai:read-workspace-file",
   aiListWorkspaceFiles: "ai:list-workspace-files",
+  aiListWorkspaceAttachments: "ai:list-workspace-attachments",
+  aiReadWorkspaceAttachment: "ai:read-workspace-attachment",
   aiWriteDesignSpec: "ai:write-design-spec",
   aiExtractAttachment: "ai:extract-attachment",
   aiSetProviderEnabled: "ai:set-provider-enabled",

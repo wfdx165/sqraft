@@ -17,6 +17,7 @@ import {
   hasAiTextExtension,
   isAiDesignFile,
   isAiLegacyOfficeFile,
+  type AiAttachmentEntryKind,
   type AiAttachmentErrorCode,
   type AiAttachmentKind,
 } from "../shared/ai-files";
@@ -41,6 +42,8 @@ export interface AgentFileAttachment {
   truncated?: boolean;
   /** 是否已随某条用户消息自动注入请求 */
   injected?: boolean;
+  /** 由输入坞 `@` 选中的工作区文件（相对路径作 name；不触发 design.md 特殊分支） */
+  mention?: boolean;
 }
 
 export interface AgentDesignSpec {
@@ -87,6 +90,16 @@ class AttachmentUiError extends Error {
 function attachmentErrorMessage(code: AiAttachmentErrorCode): string {
   const key = `ai.input.attachmentError.${code}` as MessageKey;
   return t(key);
+}
+
+/** `@` 工作区附件的失败提示：too_large 按类型给出 1MB / 20MB 文案，其他沿用现有解析错误码文案。 */
+export function workspaceAttachmentErrorMessage(kind: AiAttachmentEntryKind, code: AiAttachmentErrorCode): string {
+  if (code === "too_large") {
+    if (kind === "text") return t("ai.input.fileTooLarge");
+    if (kind === "image") return t("ai.input.imageTooLarge");
+    return t("ai.input.attachmentTooLarge");
+  }
+  return attachmentErrorMessage(code);
 }
 
 function assertFileToolArgs(name: string, args: Record<string, unknown>): void {
@@ -202,7 +215,7 @@ export function buildAttachmentInjection(
 
 function designAttachment(tabId: string): AgentFileAttachment | undefined {
   return filesForTab(tabId).find(
-    (file) => isAiDesignFile(file.name) && file.status === "ready",
+    (file) => isAiDesignFile(file.name) && !file.mention && file.status === "ready",
   );
 }
 
@@ -397,6 +410,113 @@ export async function attachAgentFiles(tabId: string, files: File[]): Promise<vo
       ),
     ),
   );
+}
+
+/** 工作区附件添加结果：失败时调用方回滚本次插入的 token；用户已取消 / 会话已切换则不回滚也不提示。 */
+export type WorkspaceAttachOutcome =
+  | { ok: true }
+  | { ok: false; cancelled: boolean; code?: AiAttachmentErrorCode };
+
+export interface WorkspaceAttachOptions {
+  /** 读取 / 解析完成后判断对应 `@` token 是否已被删掉或会话已切换，是则放弃添加且不提示 */
+  isCancelled?: () => boolean;
+}
+
+/** `@` 选中工作区文件前的同步校验：大小 / 已有 mention 同路径 / 8 个文件名额；不通过只 toast 不插文本。 */
+export function validateWorkspaceAttachment(
+  tabId: string,
+  entry: { path: string; kind: AiAttachmentKind; size: number },
+): boolean {
+  if (entry.kind === "text") {
+    if (entry.size > MAX_AI_FILE_BYTES) {
+      showToast(t("ai.input.fileTooLarge"), "error");
+      return false;
+    }
+  } else if (entry.size > MAX_AI_DOCUMENT_BYTES) {
+    showToast(t("ai.input.attachmentTooLarge"), "error");
+    return false;
+  }
+  const current = filesForTab(tabId);
+  const existing = current.find((item) => item.name === entry.path);
+  // 同一工作区相对路径只允许一个 mention 引用（候选列表已过滤，这里防快速重复选择 / 状态未刷新的竞态）。
+  if (existing?.mention) return false;
+  if (!existing && current.length >= MAX_ATTACHED_FILES) {
+    showToast(t("ai.input.fileCountLimit", { max: MAX_ATTACHED_FILES }), "error");
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 把 `@` 选中的工作区文本 / 文档加入附件（先占位 parsing，主进程读取并解析后填充；失败移除占位并按错误码 toast）。
+ * 同一相对路径已有 mention 附件时幂等返回成功、不重复读取；手动选择的同名附件（非 mention）被替换为 mention 附件。
+ * 不把根目录 design.md 当作设计规范来源（自动规范仍独立生效）。
+ */
+export async function attachWorkspaceFile(
+  tabId: string,
+  root: string,
+  entry: { path: string; kind: AiAttachmentKind; size: number },
+  options: WorkspaceAttachOptions = {},
+): Promise<WorkspaceAttachOutcome> {
+  const current = [...filesForTab(tabId)];
+  const existingIndex = current.findIndex((item) => item.name === entry.path);
+  if (existingIndex >= 0 && current[existingIndex]!.mention) return { ok: true };
+  if (existingIndex >= 0) current.splice(existingIndex, 1);
+  fileSeq += 1;
+  const id = `file_${Date.now()}_${fileSeq}`;
+  current.push({
+    id,
+    name: entry.path,
+    size: entry.size,
+    content: "",
+    kind: entry.kind,
+    status: "parsing",
+    injected: false,
+    mention: true,
+  });
+  attachedFilesMap[tabId] = current;
+  markParsing(tabId, id);
+  try {
+    const result = await window.sqraft.ai.readWorkspaceAttachment({ root, path: entry.path });
+    if (options.isCancelled?.()) {
+      const latest = filesForTab(tabId).filter((item) => item.id !== id);
+      if (latest.length === 0) delete attachedFilesMap[tabId];
+      else attachedFilesMap[tabId] = latest;
+      return { ok: false, cancelled: true };
+    }
+    if (!result.ok || typeof result.content !== "string") {
+      throw new AttachmentUiError(result.code ?? "unreadable");
+    }
+    const latest = filesForTab(tabId);
+    const index = latest.findIndex((item) => item.id === id);
+    if (index < 0) return { ok: false, cancelled: true };
+    const next = [...latest];
+    next[index] = {
+      ...next[index]!,
+      content: result.content,
+      status: "ready",
+      pages: result.pages,
+      truncated: result.truncated === true,
+      injected: false,
+    };
+    attachedFilesMap[tabId] = next;
+    return { ok: true };
+  } catch (error) {
+    const cancelled = options.isCancelled?.() === true;
+    const latest = filesForTab(tabId);
+    const index = latest.findIndex((item) => item.id === id);
+    if (index >= 0) {
+      const next = latest.filter((item) => item.id !== id);
+      if (next.length === 0) delete attachedFilesMap[tabId];
+      else attachedFilesMap[tabId] = next;
+    }
+    if (cancelled) return { ok: false, cancelled: true };
+    const code = error instanceof AttachmentUiError ? error.code : "unreadable";
+    showToast(workspaceAttachmentErrorMessage(entry.kind, code), "error");
+    return { ok: false, cancelled: false, code };
+  } finally {
+    unmarkParsing(tabId, id);
+  }
 }
 
 export function removeAgentFile(tabId: string, id: string): void {

@@ -30,6 +30,7 @@ import type { MessageKey } from "../shared/i18n";
 import { runBuiltInAgentTool } from "./mcp-host";
 import { tabLabel } from "./tab-label";
 import { MAX_AGENT_IMAGES } from "./agent-images";
+import type { MentionSpan } from "./agent-mention";
 import { compactHistoryMessageContent, hasAttachmentBlock } from "./agent-history";
 import {
   MAX_TOTAL_ATTACHMENT_INJECT_CHARS,
@@ -120,6 +121,8 @@ export interface AgentConversation {
   modelId: string | null;
   turns: AgentTurn[];
   draft: string;
+  /** 草稿里已插入的 `@文件名` token 范围（输入框镜像高亮与整段快速删除用） */
+  mentionSpans: MentionSpan[];
   attachments: AgentImageAttachment[];
   /** 运行中回车入队的消息（只在内存里，按标签保留，关标签/新会话清空） */
   queue: AgentQueuedMessage[];
@@ -201,6 +204,7 @@ function newConversation(tabId: string, modelId: string | null): AgentConversati
     modelId,
     turns: [] as AgentTurn[],
     draft: "",
+    mentionSpans: [] as MentionSpan[],
     attachments: [] as AgentImageAttachment[],
     queue: [] as AgentQueuedMessage[],
     queuePaused: false,
@@ -336,6 +340,7 @@ export function enqueueAgentMessage(tabId: string, rawText: string, images: Agen
     images: images.map((image) => ({ ...image })),
   });
   conv.draft = "";
+  conv.mentionSpans = [];
   conv.attachments = [];
   return true;
 }
@@ -1072,6 +1077,7 @@ export async function sendAgentMessage(tabId: string, rawText: string, images: A
     return false;
   }
   conv.draft = "";
+  conv.mentionSpans = [];
   conv.attachments = [];
   const outcome = await runUserMessage(conv, session, text, images);
   await afterRun(conv, session, outcome);

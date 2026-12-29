@@ -67,6 +67,8 @@ vi.stubGlobal("window", {
       abort: vi.fn(),
       readWorkspaceFile: vi.fn(async () => ({ ok: false, error: "文件不存在" })),
       listWorkspaceFiles: vi.fn(async () => ({ ok: true, files: [] })),
+      listWorkspaceAttachments: vi.fn(async () => ({ ok: true, files: [] })),
+      readWorkspaceAttachment: vi.fn(async () => ({ ok: false, code: "unreadable", error: "无法读取" })),
       writeDesignSpec: vi.fn(async () => ({ ok: true, path: "design.md", bytes: 0 })),
       extractAttachment: vi.fn(async () => ({ ok: false, code: "unreadable", error: "无法解析" })),
     },
@@ -89,6 +91,9 @@ const {
 } = await import("./agent");
 const { createDocTab } = await import("./sessions");
 const { attachAgentFiles, filesForTab, clearAgentFiles, designSpecUi } = await import("./agent-files");
+const { attachWorkspaceImage, validateWorkspaceImage } = await import("./agent-input");
+const { toastUi } = await import("./toast");
+const { MAX_AI_DOCUMENT_BYTES } = await import("../shared/ai-files");
 const { agentNotifyUi, clearAgentUnread, hasUnreadAgent } = await import("./agent-notify");
 const { activateTab } = await import("./store");
 const { createEmptyDoc } = await import("@sqraft/core");
@@ -124,6 +129,11 @@ beforeEach(() => {
     code: "unreadable",
     error: "无法解析",
   }));
+  (window.sqraft.ai as unknown as { readWorkspaceAttachment: unknown }).readWorkspaceAttachment = vi.fn(
+    async () => ({ ok: false, code: "unreadable", error: "无法读取" }),
+  );
+  toastUi.visible = false;
+  toastUi.message = "";
 });
 
 describe("内置 Agent 执行循环", () => {
@@ -798,5 +808,78 @@ describe("内置 Agent 执行循环", () => {
     });
     await pending;
     expect(agentNotifyUi.unread[tabId]).toBe("error");
+  });
+});
+
+describe("输入坞 @ 选择工作区图片的同步校验与结果", () => {
+  it("纯文本模型拒绝并提示；视觉模型按 4 张上限与 20MB 原始大小校验", () => {
+    toastUi.visible = false;
+    toastUi.message = "";
+    applyAiState(testState(testModels(), "opencode-go::text"));
+    const textTab = openTab();
+    ensureConversation(textTab);
+    expect(validateWorkspaceImage(textTab, 100)).toBe(false);
+    expect(toastUi.message).toContain("仅支持文本");
+
+    applyAiState(testState());
+    const visionTab = openTab();
+    const conv = ensureConversation(visionTab);
+    expect(validateWorkspaceImage(visionTab, 100)).toBe(true);
+    expect(validateWorkspaceImage(visionTab, MAX_AI_DOCUMENT_BYTES + 1)).toBe(false);
+    expect(toastUi.message).toContain("20MB");
+    conv.attachments.push(
+      { id: "a1", dataUrl: "", mime: "image/png", name: "1", width: 1, height: 1 },
+      { id: "a2", dataUrl: "", mime: "image/png", name: "2", width: 1, height: 1 },
+      { id: "a3", dataUrl: "", mime: "image/png", name: "3", width: 1, height: 1 },
+      { id: "a4", dataUrl: "", mime: "image/png", name: "4", width: 1, height: 1 },
+    );
+    toastUi.message = "";
+    expect(validateWorkspaceImage(visionTab, 100)).toBe(false);
+    expect(toastUi.message).toContain("4");
+  });
+
+  it("图片读取失败 / 无法识别字节返回失败态并提示；token 取消后不提示", async () => {
+    applyAiState(testState());
+    const tab = openTab();
+    ensureConversation(tab);
+    const read = (window.sqraft.ai as unknown as { readWorkspaceAttachment: ReturnType<typeof vi.fn> })
+      .readWorkspaceAttachment;
+    read.mockResolvedValueOnce({ ok: false, code: "too_large", error: "图片文件超过 20MB 上限" });
+    const tooLarge = await attachWorkspaceImage(tab, "/tmp/project", { path: "big.png", size: 100 });
+    expect(tooLarge).toMatchObject({ ok: false, cancelled: false, code: "too_large" });
+    expect(toastUi.message).toContain("20MB");
+
+    toastUi.visible = false;
+    toastUi.message = "";
+    read.mockResolvedValueOnce({ ok: true, kind: "image", bytes: new Uint8Array([1, 2, 3]), size: 3 });
+    const badBytes = await attachWorkspaceImage(tab, "/tmp/project", { path: "bad.png", size: 3 });
+    expect(badBytes).toMatchObject({ ok: false, cancelled: false, code: "unreadable" });
+    expect(toastUi.visible).toBe(true);
+
+    toastUi.visible = false;
+    toastUi.message = "";
+    let resolveRead: ((value: {
+      ok: false;
+      code: "unreadable";
+      error: string;
+    }) => void) | null = null;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    let cancelled = false;
+    const pending = attachWorkspaceImage(
+      tab,
+      "/tmp/project",
+      { path: "slow.png", size: 3 },
+      { id: "att_slow", isCancelled: () => cancelled },
+    );
+    cancelled = true;
+    resolveRead!({ ok: false, code: "unreadable", error: "读失败" });
+    await expect(pending).resolves.toEqual({ ok: false, cancelled: true });
+    expect(toastUi.visible).toBe(false);
+    expect(toastUi.message).toBe("");
   });
 });

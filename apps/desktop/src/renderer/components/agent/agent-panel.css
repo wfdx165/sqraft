@@ -827,6 +827,7 @@
 }
 
 .agent-panel .input-dock {
+  position: relative;
   border: 1px solid rgba(15, 23, 42, 0.09);
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.82);
@@ -990,13 +991,72 @@
   color: var(--danger);
 }
 
+.agent-panel .input-wrap {
+  position: relative;
+  margin-bottom: 10px;
+}
+
+.agent-panel .input-mirror {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -4px;
+  z-index: 0;
+  /* 左右各外扩 4px 给高亮胶囊的 padding 留空间；内容起点仍与 textarea 的 2px 对齐 */
+  padding: 0 6px;
+  overflow: hidden;
+  box-sizing: border-box;
+  pointer-events: none;
+  user-select: none;
+  color: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.agent-panel .input-mirror-content {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.agent-panel .input-mention {
+  /* padding 用等量负 margin 抵消，文字排版仍与 textarea 逐字对齐，只有胶囊向外扩 */
+  padding: 1px 4px;
+  margin: 0 -4px;
+  background: rgba(79, 70, 229, 0.14);
+  color: transparent;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px rgba(79, 70, 229, 0.28);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* 两个胶囊只隔一个空格（或紧贴普通文字）时，面向对方的这侧收窄外扩，留出可见间距 */
+.agent-panel .input-mention.tight-left {
+  padding-left: 1px;
+  margin-left: -1px;
+}
+
+.agent-panel .input-mention.tight-right {
+  padding-right: 1px;
+  margin-right: -1px;
+}
+
 .agent-panel .input {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   min-height: 22px;
   max-height: 150px;
   margin-bottom: 10px;
   padding: 0 2px;
+  box-sizing: border-box;
   resize: none;
   border: none;
   outline: none;
@@ -1005,6 +1065,15 @@
   font-family: inherit;
   font-size: 12px;
   line-height: 1.55;
+  scrollbar-width: none;
+}
+
+.agent-panel .input::-webkit-scrollbar {
+  display: none;
+}
+
+.agent-panel .input-wrap .input {
+  margin-bottom: 0;
 }
 
 .agent-panel .input::placeholder {
@@ -1020,6 +1089,100 @@
   font-size: 10.5px;
   line-height: 1.45;
   color: var(--danger);
+}
+
+.agent-panel .mention-popup {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 12px 30px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.agent-panel .mention-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.agent-panel .mention-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-panel .mention-item.active {
+  background: rgba(79, 70, 229, 0.09);
+}
+
+.agent-panel .mention-kind {
+  flex: none;
+  min-width: 26px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(79, 70, 229, 0.09);
+  color: #4f46e5;
+  font-size: 8px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+.agent-panel .mention-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.agent-panel .mention-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.agent-panel .mention-dir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: 9.5px;
+}
+
+.agent-panel .mention-hint {
+  padding: 8px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.agent-panel .mention-limit {
+  flex: none;
+  padding: 4px 8px 2px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  color: var(--text-faint);
+  font-size: 9.5px;
 }
 
 .agent-panel .composer-row {

@@ -38,6 +38,9 @@ import {
   type AiExtractAttachmentResult,
   type AiModelsResult,
   type AiState,
+  type AiWorkspaceAttachmentListResult,
+  type AiWorkspaceAttachmentReadInput,
+  type AiWorkspaceAttachmentReadResult,
   type AiWorkspaceListResult,
   type AiWorkspaceReadInput,
   type AiWorkspaceReadResult,
@@ -168,6 +171,10 @@ const api: SqraftApi = {
       ipcRenderer.invoke(CHANNELS.aiReadWorkspaceFile, input) as Promise<AiWorkspaceReadResult>,
     listWorkspaceFiles: (root: string) =>
       ipcRenderer.invoke(CHANNELS.aiListWorkspaceFiles, root) as Promise<AiWorkspaceListResult>,
+    listWorkspaceAttachments: (root: string) =>
+      ipcRenderer.invoke(CHANNELS.aiListWorkspaceAttachments, root) as Promise<AiWorkspaceAttachmentListResult>,
+    readWorkspaceAttachment: (input: AiWorkspaceAttachmentReadInput) =>
+      ipcRenderer.invoke(CHANNELS.aiReadWorkspaceAttachment, input) as Promise<AiWorkspaceAttachmentReadResult>,
     writeDesignSpec: (root: string, content: string) =>
       ipcRenderer.invoke(CHANNELS.aiWriteDesignSpec, root, content) as Promise<AiWorkspaceWriteResult>,
     extractAttachment: (input: AiExtractAttachmentInput) =>

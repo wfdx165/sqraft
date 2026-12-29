@@ -14,7 +14,8 @@ import { formatBinding } from "../shared/binding";
 import { commandOf, COMMANDS, isCommandId, type CommandId } from "../shared/commands";
 import { clearImageCache } from "./image-cache";
 import { logFileDir } from "./log-file";
-import { t } from "./i18n";
+import { getLocale, t } from "./i18n";
+import { appOrigin } from "./origins";
 import { logApp } from "./mcp/log";
 
 /** 渲染层同步过来的、面向菜单的动作键位（默认值兜底）。 */
@@ -184,6 +185,21 @@ async function openLogsDir(): Promise<void> {
   if (dir) await shell.openPath(dir);
 }
 
+/** 帮助中心：中文界面传 ?lang=zh，其余语言一律英文（官网只有中英两套内容）。 */
+function helpCenterUrl(): string {
+  const lang = getLocale() === "zh-CN" ? "zh" : "en";
+  return `${appOrigin()}/help?lang=${lang}`;
+}
+
+/** 用系统默认浏览器打开帮助中心；失败不阻塞应用（不弹提示）。 */
+async function openHelpCenter(): Promise<void> {
+  try {
+    await shell.openExternal(helpCenterUrl());
+  } catch (error) {
+    logApp("warn", "help: open center failed", { error: error instanceof Error ? error.message : String(error) });
+  }
+}
+
 /**
  * 主进程专属命令的统一入口（⌘K 走 `app:run-command`）。
  * UI 类命令回发给渲染层，走与菜单点击完全相同的路径；文件/日志类命令在主进程执行。
@@ -196,6 +212,10 @@ export async function runMainCommand(id: CommandId): Promise<boolean> {
   }
   if (id === "app.openLogsDir") {
     await openLogsDir();
+    return true;
+  }
+  if (id === "app.helpCenter") {
+    await openHelpCenter();
     return true;
   }
   const target = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
@@ -410,6 +430,12 @@ export function buildTemplate(
       label: t(commandOf("app.openLogsDir").labelKey),
       click: () => {
         void openLogsDir();
+      },
+    },
+    {
+      label: t(commandOf("app.helpCenter").labelKey),
+      click: () => {
+        void openHelpCenter();
       },
     },
   ];
