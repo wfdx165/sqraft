@@ -147,6 +147,26 @@ export interface MenuState {
   locked: boolean;
 }
 
+/** 渲染层菜单（Windows 左上角按钮）可执行的动作。 */
+export type AppMenuAction =
+  | { kind: "command"; id: CommandId }
+  | { kind: "openRecent"; path: string }
+  | { kind: "minimize" }
+  | { kind: "closeWindow" }
+  | { kind: "toggleFullscreen" }
+  | { kind: "quit" }
+  | { kind: "devTools" };
+
+/** 主进程构建、渲染层自绘菜单使用的可序列化菜单项。 */
+export interface AppMenuItem {
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  separator?: boolean;
+  children?: AppMenuItem[];
+  action?: AppMenuAction;
+}
+
 /** 账号相位：正常 / 宽限 / 只读 / 锁定。 */
 export type AccountPhase = "ok" | "grace" | "readOnly" | "locked";
 /** 账号本身的状态（服务端 `account.state`）。 */
@@ -931,6 +951,10 @@ export interface SqraftApi {
     setBindings(bindings: Record<string, string>): void;
     /** 文档是否打开、是否在演示：主进程据此置灰菜单项 */
     setState(state: MenuState): void;
+    /** 取当前完整菜单模型（Windows 左上角自绘菜单用；每次打开都取最新状态） */
+    model(): Promise<AppMenuItem[]>;
+    /** 执行菜单动作 */
+    invoke(action: AppMenuAction): Promise<void>;
   };
   prefs: {
     /** 用户保存的渐变预设（上限由主进程夹取；不存名字，只存渐变值） */
@@ -1097,6 +1121,8 @@ export const CHANNELS = {
   menuCommand: "menu:command",
   menuSetBindings: "menu:set-bindings",
   menuSetState: "menu:set-state",
+  menuModel: "menu:model",
+  menuInvoke: "menu:invoke",
   appRendererReady: "app:renderer-ready",
   appSetDirty: "app:set-dirty",
   appLog: "app:log",

@@ -166,8 +166,8 @@ function createWindow(): void {
     show: false,
     title: "Sqraft",
     backgroundColor: "#eef0f4",
-    // macOS 让红绿灯浮在左栏上；Windows / Linux 用系统标题栏并常显菜单栏——
-    // 隐藏后只有 Alt 能唤起，"打开日志目录""清空图片缓存"这类排障入口等于找不到
+    // macOS 让红绿灯浮在左栏上；Windows 用系统标题栏（保留窗口按钮），原生菜单栏已去掉，
+    // 菜单改由顶栏左上角按钮打开（菜单模型见 menu.ts）
     titleBarStyle: isMac ? "hiddenInset" : "default",
     // 红绿灯是 12px 圆点，y 是这组点的上边缘：顶栏 34px（TopBar.vue），
     // (34 - 12) / 2 = 11 才与 24px 标签的中线对齐。改顶栏高度时这里要跟着改。
@@ -195,6 +195,17 @@ function createWindow(): void {
     window.show();
   });
   attachCloseGuard(window);
+  // Windows 原生菜单栏已移除，F12 不再有菜单加速键：开发态在窗口上补回 DevTools 切换
+  if (isDev && !isMac) {
+    window.webContents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown" || input.key !== "F12") return;
+      if (input.control || input.alt || input.shift || input.meta) return;
+      event.preventDefault();
+      const contents = window.webContents;
+      if (contents.isDevToolsOpened()) contents.closeDevTools();
+      else contents.openDevTools({ mode: "right" });
+    });
+  }
   logApp("info", "window created", { width: bounds.width, height: bounds.height });
   window.on("closed", () => {
     logApp("info", "window closed");

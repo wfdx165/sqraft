@@ -523,6 +523,8 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "update.later": "Later",
   "update.readyTitle": "Version {version} is ready",
   "update.readyDetail": "Restart Sqraft to finish updating. If the current document has unsaved changes, you will be asked first.",
+  "update.openInstallerFailed": "Could not open the update installer: {error}",
+  "update.openInstallerFailedDetail": "Run the installer manually: {path}",
   "update.rollbackDetail": "Still using {version}. Install log: {path}",
   "update.installFailedDetail": "Could not install {failed}; still using {current}. Install log: {path}",
   "update.locateAppFailed": "Could not locate the app bundle",

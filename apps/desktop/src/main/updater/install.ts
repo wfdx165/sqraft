@@ -100,84 +100,17 @@ export async function resolveInstallSupport(options: SupportOptions): Promise<In
 
 export interface WindowsInstallPaths {
   installerPath: string;
-  scriptPath: string;
-  logPath: string;
-  failedPath: string;
-  markerPath: string;
 }
 
-/** Windows 安装包与助手脚本都放在 `userData/updates`。 */
+/** Windows 已下载的安装包放在 `userData/updates`。 */
 export function windowsInstallPathsOf(userData: string, version: string): WindowsInstallPaths {
-  const updates = join(userData, "updates");
   return {
-    installerPath: join(updates, `Sqraft-${version}-windows-x64-setup.exe`),
-    scriptPath: join(updates, "install.ps1"),
-    logPath: join(updates, "install.log"),
-    failedPath: join(updates, "install-failed.json"),
-    markerPath: join(updates, "launched"),
+    installerPath: join(userData, "updates", `Sqraft-${version}-windows-x64-setup.exe`),
   };
 }
 
-export interface WindowsScriptOptions extends WindowsInstallPaths {
-  /** 主进程 pid：脚本等它退出后才运行安装器 */
-  pid: number;
-  version: string;
-  installDir: string;
-  appExe: string;
-}
-
-function psQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
 /**
- * Windows 安装助手：等主进程退出 → 显示安装向导 → 成功后拉起新版本。
- * `/D=` 必须原样作为最后一个参数（NSIS 规则），路径含空格也不能加引号。
- */
-export function buildWindowsInstallScript(options: WindowsScriptOptions): string {
-  return `$ErrorActionPreference = 'Stop'
-$appPid = ${options.pid}
-$installer = ${psQuote(options.installerPath)}
-$installDir = ${psQuote(options.installDir)}
-$appExe = ${psQuote(options.appExe)}
-$failed = ${psQuote(options.failedPath)}
-$log = ${psQuote(options.logPath)}
-$version = ${psQuote(options.version)}
-function Write-InstallLog([string]$message) {
-  Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) $message" -Encoding UTF8
-}
-try {
-  Write-InstallLog "helper started version=$version pid=$appPid"
-  Wait-Process -Id $appPid -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 600
-  if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw "installer not found: $installer" }
-  Write-InstallLog "launching visible installer path=$installer installDir=$installDir"
-  $p = Start-Process -FilePath $installer -ArgumentList "/D=$installDir" -PassThru -Wait
-  Write-InstallLog "installer exited code=$($p.ExitCode)"
-  if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
-  Remove-Item -LiteralPath $failed -Force -ErrorAction SilentlyContinue
-  Write-InstallLog "installed $version"
-} catch {
-  $detail = $_.Exception.Message
-  try {
-    Set-Content -LiteralPath $failed -Value (@{ version = $version; error = $detail } | ConvertTo-Json -Compress) -Encoding UTF8
-    Write-InstallLog "failed version=$version error=$detail"
-  } catch {
-    # Keep the original error even if writing the diagnostic files also fails.
-  }
-  exit 1
-}
-try {
-  Start-Process -FilePath $appExe
-  Write-InstallLog "relaunch requested path=$appExe"
-} catch {
-  try { Write-InstallLog "relaunch failed error=$($_.Exception.Message)" } catch {}
-}
-`;
-}
-
-/**
- * 读失败回执内容：兼容旧版纯版本号和当前版本写入的 `{"version":...}` JSON。
+ * 读失败回执内容：兼容旧版纯版本号与旧安装助手写入的 `{"version":...}` JSON。
  * 返回 null 表示回执为空。
  */
 export function parseFailedVersion(text: string): string | null {
@@ -201,22 +134,6 @@ export function parseFailedVersion(text: string): string | null {
 export function updateArtifactPath(platform: NodeJS.Platform, userData: string, version: string | null): string {
   if (platform === "win32" && version) return windowsInstallPathsOf(userData, version).installerPath;
   return join(userData, "updates", "update.zip");
-}
-
-/** 拉起 detached 的 PowerShell 助手；调用后主进程可以退出。 */
-export function spawnWindowsInstallerSync(
-  options: WindowsScriptOptions,
-  onSpawn: () => void,
-  onError: (error: Error) => void,
-): void {
-  const child = spawn(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", options.scriptPath],
-    { detached: true, stdio: "ignore", windowsHide: true },
-  );
-  child.once("spawn", onSpawn);
-  child.once("error", onError);
-  child.unref();
 }
 
 function shellQuote(value: string): string {

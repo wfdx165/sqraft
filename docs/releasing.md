@@ -3,7 +3,7 @@
 Sqraft 发布 **macOS（arm64 与 x64）** 与 **Windows x64** 的安装包：
 源码、安装包与下载页都在同一个公开仓库 [`wfdx165/sqraft`](https://github.com/wfdx165/sqraft)。
 macOS 与 Windows 的自动更新都靠该仓库的 `releases/latest/download/latest.json`（ADR-0029）；
-Windows 会后台下载 NSIS 安装包，退出时显示安装向导；安装目录不可写时仍需手动更新。
+Windows 会后台下载 NSIS 安装包，点「现在重启」后打开安装向导并退出；安装目录不可写时仍需手动更新。
 版本号、更新节奏、撤回与安全例外见 ADR-0049。
 macOS 包自 2026-11 起用 **Developer ID Application 签名**，并由 Apple **公证**（ADR-0034）。
 公证在 `afterSign` 阶段完成：提交后每 20 秒轮询一次，60 分钟上限，成功后把票据 staple 进 `.app`；
@@ -339,9 +339,9 @@ pnpm --filter @sqraft/desktop run check:readmes
 }
 ```
 
-- `win-x64` 指向 `Sqraft-<version>-windows-x64-setup.exe`；Windows 客户端下载后在退出时显示 NSIS 安装向导
+- `win-x64` 指向 `Sqraft-<version>-windows-x64-setup.exe`；Windows 客户端下载后，点「现在重启」时打开 NSIS 安装向导
 - `minOS`（可选，当前不填）：值在 `apps/desktop/update.config.json` 的 `minOS`；`pnpm release` 会读两个 `.app` 的 `LSMinimumSystemVersion` 交叉校验——抬了下限却没填、或 `minOS` 低于下限，直接中止。0.1.2 起客户端识别，低于该版本的系统只提示、不下载（ADR-0049）
-- Windows 用户级安装支持后台下载并在退出时显示 NSIS 安装向导；Program Files 等不可写目录只提示手动更新
+- Windows 用户级安装支持后台下载，点「现在重启」后打开 NSIS 安装向导并由用户完成安装；Program Files 等不可写目录只提示手动更新
 - 仓库地址的唯一真源：`apps/desktop/update.config.json`（客户端与脚本读同一份）
 - 发布说明：`docs/releases/v<version>.md`（必须存在且非空）
 - 下载页 README 有四份，改一份要同步其余三份（`pnpm --filter @sqraft/desktop run check:readmes` 会校验）

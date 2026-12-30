@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   buildInstallScript,
-  buildWindowsInstallScript,
   parseFailedVersion,
   resolveInstallSupport,
   updateArtifactPath,
@@ -40,7 +39,7 @@ describe("更新支持判定", () => {
     expect(support.mode).toBe("none");
   });
 
-  it("打包后的 Windows 目录可写 → 静默安装", async () => {
+  it("打包后的 Windows 目录可写 → 支持下载后在应用内触发安装器", async () => {
     const support = await resolveInstallSupport({
       packaged: true,
       platform: "win32",
@@ -134,48 +133,11 @@ describe("安装脚本", () => {
   });
 });
 
-describe("Windows 安装脚本与回执", () => {
-  it.skipIf(process.platform !== "win32")("生成的安装助手通过 PowerShell 语法解析", () => {
+describe("Windows 安装包与历史回执", () => {
+  it("安装包路径只指向已下载的 NSIS 安装器", () => {
     const paths = windowsInstallPathsOf("C:\\Users\\me\\AppData\\Roaming\\Sqraft", "0.2.0");
-    const script = buildWindowsInstallScript({
-      ...paths,
-      pid: 42,
-      version: "0.2.0",
-      installDir: "C:\\Users\\me\\AppData\\Local\\Programs\\Sqraft",
-      appExe: "C:\\Users\\me\\AppData\\Local\\Programs\\Sqraft\\Sqraft.exe",
-    });
-    const encoded = Buffer.from(script, "utf16le").toString("base64");
-    const command = [
-      `$source = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encoded}'))`,
-      "$tokens = $null; $errors = $null",
-      "[System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors) | Out-Null",
-      "if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }",
-    ].join("; ");
-    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
-      encoding: "utf8",
-    });
-    expect(result.status, result.stderr).toBe(0);
-  });
-
-  it("失败回执记录版本与安装错误", () => {
-    const paths = windowsInstallPathsOf("/tmp/userData", "0.2.0");
-    const script = buildWindowsInstallScript({
-      ...paths,
-      pid: 42,
-      version: "0.2.0",
-      installDir: "C:\\Program Files\\Sqraft",
-      appExe: "C:\\Program Files\\Sqraft\\Sqraft.exe",
-    });
-    expect(script).toContain(
-      "Set-Content -LiteralPath $failed -Value (@{ version = $version; error = $detail } | ConvertTo-Json -Compress) -Encoding UTF8",
-    );
-    // Visible installer (no /S); /D= remains the final NSIS argument.
-    expect(script).toContain('Start-Process -FilePath $installer -ArgumentList "/D=$installDir" -PassThru -Wait');
-    expect(script).not.toContain('"/S');
-    expect(script).toContain('Write-InstallLog "helper started version=$version pid=$appPid"');
-    expect(script).toContain('Write-InstallLog "installer exited code=$($p.ExitCode)"');
-    expect(script).toContain('Write-InstallLog "failed version=$version error=$detail"');
-    expect(script).toContain('Write-InstallLog "relaunch requested path=$appExe"');
+    expect(Object.keys(paths)).toEqual(["installerPath"]);
+    expect(paths.installerPath).toMatch(/updates[\\/]Sqraft-0\.2\.0-windows-x64-setup\.exe$/);
   });
 
   it("parseFailedVersion 兼容纯文本与旧 JSON 回执", () => {

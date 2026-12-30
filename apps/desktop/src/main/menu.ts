@@ -9,7 +9,7 @@
  */
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstructorOptions } from "electron";
 import { basename } from "node:path";
-import { CHANNELS, type MenuState } from "../shared/ipc";
+import { CHANNELS, type AppMenuAction, type AppMenuItem, type MenuState } from "../shared/ipc";
 import { formatBinding } from "../shared/binding";
 import { commandOf, COMMANDS, isCommandId, type CommandId } from "../shared/commands";
 import { clearImageCache } from "./image-cache";
@@ -261,11 +261,38 @@ function devToolsMenuItem(mac: boolean): MenuItemConstructorOptions {
   };
 }
 
+/** 把渲染层菜单模型转成原生模板项：Windows/Linux 与自绘菜单共用同一份结构。 */
+function modelItemToTemplate(item: AppMenuItem, platform: NodeJS.Platform): MenuItemConstructorOptions {
+  if (item.separator) return { type: "separator" };
+  const native: MenuItemConstructorOptions = { label: item.label };
+  if (item.disabled !== undefined) native.enabled = !item.disabled;
+  if (item.children) {
+    native.submenu = item.children.map((child) => modelItemToTemplate(child, platform));
+    return native;
+  }
+  if (item.action) {
+    const action = item.action;
+    native.click = () => {
+      void runAppMenuAction(action);
+    };
+    if (platform !== "darwin") {
+      if (action.kind === "command" && action.id === "app.settings") native.accelerator = "CommandOrControl+,";
+      else if (action.kind === "closeWindow" && item.hint) native.accelerator = "CommandOrControl+Shift+W";
+      else if (action.kind === "devTools") native.accelerator = "F12";
+      else if (action.kind === "toggleFullscreen") native.accelerator = "F11";
+      else if (item.hint) native.label = `${item.label}    ${item.hint}`;
+    }
+  }
+  return native;
+}
+
 export function buildTemplate(
   platform: NodeJS.Platform = process.platform,
   options: TemplateOptions = {},
 ): MenuItemConstructorOptions[] {
   const mac = platform === "darwin";
+  // 非 macOS：与渲染层左上角菜单共用同一份模型（单一真源）
+  if (!mac) return buildAppMenuModel(options).map((item) => modelItemToTemplate(item, platform));
   const showDevTools = options.showDevTools ?? false;
   const template: MenuItemConstructorOptions[] = [];
 
@@ -319,8 +346,6 @@ export function buildTemplate(
         ],
       },
       { type: "separator" },
-      ...(mac ? [] : [settingsItem(mac), mcpSetupItem()]),
-      ...(mac ? [] : [{ type: "separator" as const }]),
       {
         // 链接图片的字节不在文件里，只能靠本机缓存：给一个手动清理入口（上限 500MB，LRU 自动淘汰）
         label: t(commandOf("app.clearImageCache").labelKey),
@@ -351,7 +376,6 @@ export function buildTemplate(
       actionItem("file.reopenTab", mac),
       { type: "separator" },
       closeWindowItem(t("menu.closeWindow")),
-      ...(mac ? [] : [{ role: "quit" as const, label: t("menu.quit") }]),
     ],
   });
 
@@ -396,24 +420,12 @@ export function buildTemplate(
 
   template.push({
     label: t("menu.window"),
-    submenu: mac
-      ? [
-          { role: "minimize", label: t("menu.minimize") },
-          { role: "zoom", label: t("menu.zoom") },
-          { type: "separator" },
-          { role: "front", label: t("menu.bringAllToFront") },
-        ]
-      : [
-          { role: "minimize", label: t("menu.minimize") },
-          // 不带 accelerator：⇧⌘W 已在"文件"里注册，注册两次会互相抢
-          {
-            label: t("menu.close"),
-            click: () => {
-              const target = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-              target?.close();
-            },
-          },
-        ],
+    submenu: [
+      { role: "minimize", label: t("menu.minimize") },
+      { role: "zoom", label: t("menu.zoom") },
+      { type: "separator" },
+      { role: "front", label: t("menu.bringAllToFront") },
+    ],
   });
 
   const help: MenuItemConstructorOptions[] = [
@@ -456,7 +468,224 @@ export function buildTemplate(
   return template;
 }
 
+/** Windows 左上角菜单的完整模型：与 Windows 原生菜单同构，但可序列化给渲染层自绘。 */
+export function buildAppMenuModel(options: TemplateOptions = {}): AppMenuItem[] {
+  const showDevTools = options.showDevTools ?? false;
+  const hintOf = (action: CommandId): string => formatBinding(keyOf(action), "win32");
+  const commandItem = (action: CommandId): AppMenuItem => {
+    const command = commandOf(action);
+    const hint = hintOf(action);
+    return {
+      label: t(command.menuLabelKey ?? command.labelKey),
+      ...(hint ? { hint } : {}),
+      disabled: !isMenuEnabled(action),
+      action: { kind: "command", id: action },
+    };
+  };
+  const exportEnabled =
+    menuState.signedIn &&
+    !menuState.locked &&
+    !menuState.readOnly &&
+    menuState.docOpen &&
+    !menuState.presenting;
+  const recentEnabled = menuState.signedIn && !menuState.locked && !menuState.presenting;
+
+  const file: AppMenuItem[] = [
+    commandItem("file.new"),
+    commandItem("file.open"),
+    commandItem("file.save"),
+    commandItem("file.saveAs"),
+    {
+      label: t("menu.exportAs"),
+      disabled: !exportEnabled,
+      children: [
+        commandItem("file.exportPng1"),
+        commandItem("file.exportPng2"),
+        commandItem("file.exportPng4"),
+        commandItem("file.exportSvg"),
+        commandItem("file.exportMatrix"),
+        commandItem("file.exportPptx"),
+      ],
+    },
+    { label: "", separator: true },
+    {
+      label: t(commandOf("app.settings").labelKey),
+      hint: formatBinding("⌘,", "win32"),
+      action: { kind: "command", id: "app.settings" },
+    },
+    {
+      label: t(commandOf("app.mcpSetup").labelKey),
+      action: { kind: "command", id: "app.mcpSetup" },
+    },
+    { label: "", separator: true },
+    {
+      label: t(commandOf("app.clearImageCache").labelKey),
+      action: { kind: "command", id: "app.clearImageCache" },
+    },
+    { label: "", separator: true },
+    {
+      label: t("menu.openRecent"),
+      disabled: !recentEnabled,
+      children:
+        recentFiles.length === 0
+          ? [{ label: t("menu.noRecent"), disabled: true }]
+          : recentFiles.map((path) => ({
+              label: basename(path),
+              disabled: !recentEnabled,
+              action: { kind: "openRecent", path },
+            })),
+    },
+    { label: "", separator: true },
+    commandItem("file.closeDoc"),
+    commandItem("file.reopenTab"),
+    { label: "", separator: true },
+    {
+      label: t("menu.closeWindow"),
+      hint: formatBinding("⇧⌘W", "win32"),
+      action: { kind: "closeWindow" },
+    },
+    { label: t("menu.quit"), action: { kind: "quit" } },
+  ];
+
+  const edit: AppMenuItem[] = [
+    commandItem("edit.undo"),
+    commandItem("edit.redo"),
+    { label: "", separator: true },
+    commandItem("edit.cut"),
+    commandItem("edit.copy"),
+    commandItem("edit.paste"),
+    commandItem("edit.selectAll"),
+  ];
+
+  const view: AppMenuItem[] = [
+    commandItem("view.zoomIn"),
+    commandItem("view.zoomOut"),
+    commandItem("view.zoomReset"),
+    { label: "", separator: true },
+    commandItem("view.fit"),
+    commandItem("view.fitAll"),
+    { label: "", separator: true },
+    commandItem("view.toggleGrid"),
+    commandItem("view.toggleSnap"),
+    commandItem("view.toggleGuides"),
+    { label: "", separator: true },
+    commandItem("view.panelsLeft"),
+    commandItem("view.panelsRight"),
+    commandItem("view.panels"),
+    commandItem("view.agent"),
+    commandItem("view.toggleTheme"),
+    { label: "", separator: true },
+    commandItem("view.present"),
+    { label: "", separator: true },
+    { label: t("menu.enterFullscreen"), hint: "F11", action: { kind: "toggleFullscreen" } },
+  ];
+
+  const window: AppMenuItem[] = [
+    { label: t("menu.minimize"), action: { kind: "minimize" } },
+    { label: t("menu.close"), action: { kind: "closeWindow" } },
+  ];
+
+  const help: AppMenuItem[] = [
+    {
+      label: t(commandOf("app.checkUpdates").labelKey),
+      action: { kind: "command", id: "app.checkUpdates" },
+    },
+    {
+      label: t(commandOf("app.openLogsDir").labelKey),
+      action: { kind: "command", id: "app.openLogsDir" },
+    },
+    {
+      label: t(commandOf("app.helpCenter").labelKey),
+      action: { kind: "command", id: "app.helpCenter" },
+    },
+    {
+      label: t("shortcuts.title"),
+      action: { kind: "command", id: "app.shortcuts" },
+    },
+  ];
+  if (showDevTools) {
+    help.push(
+      { label: "", separator: true },
+      { label: t("menu.devTools"), hint: "F12", action: { kind: "devTools" } },
+    );
+  }
+  help.push(
+    { label: "", separator: true },
+    {
+      label: t(commandOf("app.about").labelKey),
+      action: { kind: "command", id: "app.about" },
+    },
+  );
+
+  return [
+    { label: t("menu.file"), children: file },
+    { label: t("menu.edit"), children: edit },
+    { label: t("menu.view"), children: view },
+    { label: t("menu.window"), children: window },
+    { label: t("menu.help"), children: help },
+  ];
+}
+
+function isAppMenuAction(value: unknown): value is AppMenuAction {
+  if (!value || typeof value !== "object") return false;
+  const action = value as Record<string, unknown>;
+  switch (action.kind) {
+    case "command":
+      return typeof action.id === "string" && isCommandId(action.id);
+    case "openRecent":
+      return typeof action.path === "string" && action.path.length > 0;
+    case "minimize":
+    case "closeWindow":
+    case "toggleFullscreen":
+    case "quit":
+    case "devTools":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** 执行菜单动作：命令与原生菜单走同一条派发路径，窗口类动作直接作用于当前窗口。 */
+export async function runAppMenuAction(action: AppMenuAction): Promise<void> {
+  const target = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  switch (action.kind) {
+    case "command":
+      if (commandOf(action.id).owner === "main") {
+        await runMainCommand(action.id);
+        return;
+      }
+      target?.webContents.send(CHANNELS.menuCommand, action.id);
+      return;
+    case "openRecent":
+      if (!menuState.signedIn || menuState.locked || menuState.presenting) return;
+      target?.webContents.send(CHANNELS.fileOpenRequest, action.path);
+      return;
+    case "minimize":
+      target?.minimize();
+      return;
+    case "closeWindow":
+      target?.close();
+      return;
+    case "toggleFullscreen":
+      if (target) target.setFullScreen(!target.isFullScreen());
+      return;
+    case "quit":
+      app.quit();
+      return;
+    case "devTools":
+      if (!target) return;
+      if (target.webContents.isDevToolsOpened()) target.webContents.closeDevTools();
+      else target.webContents.openDevTools({ mode: "right" });
+      return;
+  }
+}
+
 export function rebuildMenu(): void {
+  // Windows：原生菜单栏去掉，菜单由渲染层左上角按钮打开（同一份模型通过 IPC 获取）。
+  if (process.platform === "win32") {
+    Menu.setApplicationMenu(null);
+    return;
+  }
   // 开发者工具只在未打包运行时给（安装包里不出现）
   Menu.setApplicationMenu(Menu.buildFromTemplate(buildTemplate(process.platform, { showDevTools: !app.isPackaged })));
 }
@@ -480,5 +709,10 @@ export function registerMenuChannels(): void {
   ipcMain.handle(CHANNELS.appRunCommand, (_event, id: unknown) => {
     if (!isCommandId(id) || commandOf(id).owner !== "main") return false;
     return runMainCommand(id);
+  });
+  ipcMain.handle(CHANNELS.menuModel, () => buildAppMenuModel({ showDevTools: !app.isPackaged }));
+  ipcMain.handle(CHANNELS.menuInvoke, (_event, action: unknown) => {
+    if (!isAppMenuAction(action)) return;
+    return runAppMenuAction(action);
   });
 }

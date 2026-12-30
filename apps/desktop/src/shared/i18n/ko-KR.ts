@@ -523,6 +523,8 @@ export const koKR: Record<keyof typeof zhCN, string> = {
   "update.later": "나중에",
   "update.readyTitle": "버전 {version}이(가) 준비되었습니다",
   "update.readyDetail": "Sqraft를 재시작하면 업데이트가 완료됩니다. 현재 문서에 저장하지 않은 변경 사항이 있으면 먼저 묻습니다.",
+  "update.openInstallerFailed": "업데이트 설치 프로그램을 열 수 없습니다: {error}",
+  "update.openInstallerFailedDetail": "설치 프로그램을 수동으로 실행해 주세요: {path}",
   "update.rollbackDetail": "현재 {version}을(를) 사용 중입니다. 설치 로그: {path}",
   "update.installFailedDetail": "{failed} 설치에 실패했습니다. 현재 {current}을(를) 사용 중입니다. 설치 로그: {path}",
   "update.locateAppFailed": "앱 번들을 찾을 수 없습니다",

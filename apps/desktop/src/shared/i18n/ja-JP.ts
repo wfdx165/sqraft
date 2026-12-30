@@ -523,6 +523,8 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
   "update.later": "あとで",
   "update.readyTitle": "バージョン {version} の準備ができました",
   "update.readyDetail": "Sqraft を再起動すると更新が完了します。現在のドキュメントに保存されていない変更がある場合は、先に確認します。",
+  "update.openInstallerFailed": "アップデートインストーラーを開けませんでした：{error}",
+  "update.openInstallerFailedDetail": "インストーラーを手動で実行してください：{path}",
   "update.rollbackDetail": "現在も {version} を使用中です。インストールログ：{path}",
   "update.installFailedDetail": "{failed} をインストールできませんでした。現在は {current} を使用中です。インストールログ：{path}",
   "update.locateAppFailed": "アプリバンドルが見つかりません",

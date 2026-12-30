@@ -4,6 +4,8 @@ import {
   type AgentNotifyPayload,
   type AppInfo,
   type AppLogLevel,
+  type AppMenuAction,
+  type AppMenuItem,
   type CloseRequest,
   type ExportMatrixRequest,
   type ExportMatrixResult,
@@ -229,6 +231,8 @@ const api: SqraftApi = {
     },
     setBindings: (bindings: Record<string, string>) => ipcRenderer.send(CHANNELS.menuSetBindings, bindings),
     setState: (state: MenuState) => ipcRenderer.send(CHANNELS.menuSetState, state),
+    model: () => ipcRenderer.invoke(CHANNELS.menuModel) as Promise<AppMenuItem[]>,
+    invoke: (action: AppMenuAction) => ipcRenderer.invoke(CHANNELS.menuInvoke, action) as Promise<void>,
   },
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.appInfo) as Promise<AppInfo>,

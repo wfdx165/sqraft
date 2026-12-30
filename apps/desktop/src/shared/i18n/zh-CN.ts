@@ -523,6 +523,8 @@ export const zhCN = {
   "update.later": "稍后",
   "update.readyTitle": "新版本 {version} 已就绪",
   "update.readyDetail": "重启 Sqraft 即可完成更新。若当前文档有未保存的修改，会先询问。",
+  "update.openInstallerFailed": "无法打开更新安装程序：{error}",
+  "update.openInstallerFailedDetail": "请手动运行安装包：{path}",
   "update.rollbackDetail": "当前仍在使用 {version}。安装日志：{path}",
   "update.installFailedDetail": "未能安装 {failed}，当前仍是 {current}。安装日志：{path}",
   "update.locateAppFailed": "无法定位应用包",

@@ -151,19 +151,37 @@ describe("应用菜单", () => {
       "关于 Sqraft",
     ]);
     expect(devtoolsItem("darwin")?.accelerator).toBe("Command+Alt+I");
-    // Windows/Linux 的 Ctrl+Shift+I 是渲染层的「插入图片」，所以用 F12
+    // Windows/Linux 的 Ctrl+Shift+I 是渲染层的「插入图片」，所以用 F12；帮助里合并了旧右侧菜单的快捷键入口
     for (const platform of ["win32", "linux"] as const) {
+      expect(helpSubmenu(platform, { showDevTools: true }).map((item) => item.label)).toEqual([
+        "检查更新…",
+        "打开日志目录",
+        "帮助中心",
+        "键盘快捷键",
+        undefined,
+        "开发者工具",
+        undefined,
+        "关于 Sqraft",
+      ]);
       expect(devtoolsItem(platform)?.accelerator).toBe("F12");
     }
   });
 
   it("打包版不显示开发者工具，也不留悬空分隔线", () => {
-    for (const platform of ["darwin", "win32", "linux"] as const) {
+    expect(helpSubmenu("darwin", { showDevTools: false }).map((item) => item.label)).toEqual([
+      "检查更新…",
+      "打开日志目录",
+      "帮助中心",
+      undefined,
+      "关于 Sqraft",
+    ]);
+    for (const platform of ["win32", "linux"] as const) {
       expect(devtoolsItem(platform, { showDevTools: false })).toBeUndefined();
       expect(helpSubmenu(platform, { showDevTools: false }).map((item) => item.label)).toEqual([
         "检查更新…",
         "打开日志目录",
         "帮助中心",
+        "键盘快捷键",
         undefined,
         "关于 Sqraft",
       ]);
