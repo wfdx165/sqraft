@@ -323,6 +323,7 @@ export const koKR: Record<keyof typeof zhCN, string> = {
   "welcome.recent": "최근 항목",
   "welcome.recentEmpty": "연 파일이 여기에 표시됩니다",
   "welcome.recentMissing": "파일이 이동되었거나 삭제되었습니다",
+  "welcome.recentRemove": "최근 목록에서 제거",
   "welcome.recentClear": "비우기",
   "welcome.recentClearConfirm": "모두 지울까요?",
   "welcome.prompts.idle": "연결 후 이렇게 사용할 수 있어요",

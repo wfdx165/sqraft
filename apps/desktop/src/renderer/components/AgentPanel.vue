@@ -30,10 +30,12 @@ import {
   setAgentPanelPosition,
   setAgentPanelSize,
 } from "../agent-panel-size";
-import { hasPendingAttachments, isParsingAttachments, workspaceRootForTab } from "../agent-files";
+import { isParsingAttachments, hasPendingAttachments, workspaceRootForTab } from "../agent-files";
+import { selectedAgentNode } from "../agent-node-context";
 import { clearAgentUnread } from "../agent-notify";
 import { panelWidths, panelsUi, setAgentPanelOpen } from "../focus";
 import { activeSession, docTabs, isDocActive } from "../sessions";
+import { docStore, ui } from "../store";
 import { openSettings } from "../settings";
 import { t } from "../i18n";
 import { showToast } from "../toast";
@@ -49,6 +51,10 @@ const models = computed(() => (aiUi.state?.models ?? []).filter((item) => item.t
 const configured = computed(() => aiUi.state?.configured === true);
 const noticeSeen = computed(() => aiUi.state?.noticeSeen === true);
 const vision = computed(() => model.value?.vision === true);
+const selectedNode = computed(() => selectedAgentNode(docStore.doc.nodes, ui.selection));
+const nodeContext = computed(() =>
+  conv.value && !conv.value.nodeContextDismissed ? selectedNode.value : null,
+);
 const hasTurns = computed(() => (conv.value?.turns.length ?? 0) > 0);
 const parsingAttachments = computed(() => isParsingAttachments(tabId.value));
 const hasInput = computed(
@@ -166,6 +172,7 @@ const panelStyle = computed(() => ({
 
 const draggingCard = ref(false);
 let dragging: { startX: number; startY: number; startLeft: number; startTop: number } | null = null;
+let dragCapture: { el: HTMLElement; pointerId: number } | null = null;
 let resizing: {
   startX: number;
   startY: number;
@@ -189,11 +196,21 @@ function onDragMove(event: PointerEvent): void {
 }
 
 function endDrag(): void {
+  if (dragCapture) {
+    try {
+      dragCapture.el.releasePointerCapture(dragCapture.pointerId);
+    } catch {
+      // 指针已释放 / 元素已卸载
+    }
+    dragCapture = null;
+  }
   if (!dragging) return;
   dragging = null;
   draggingCard.value = false;
   document.body.style.cursor = "";
   window.removeEventListener("pointermove", onDragMove);
+  window.removeEventListener("pointerup", endDrag);
+  window.removeEventListener("pointercancel", endDrag);
   persistAgentPanelSize();
 }
 
@@ -202,6 +219,15 @@ function startDrag(event: PointerEvent): void {
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, select, input, textarea, a, label, .resize-handle")) return;
   event.preventDefault();
+  const header = event.currentTarget as HTMLElement | null;
+  if (header?.setPointerCapture) {
+    try {
+      header.setPointerCapture(event.pointerId);
+      dragCapture = { el: header, pointerId: event.pointerId };
+    } catch {
+      dragCapture = null;
+    }
+  }
   draggingCard.value = true;
   dragging = {
     startX: event.clientX,
@@ -212,6 +238,7 @@ function startDrag(event: PointerEvent): void {
   document.body.style.cursor = "grabbing";
   window.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", endDrag, { once: true });
+  window.addEventListener("pointercancel", endDrag, { once: true });
 }
 
 function onResizeMove(event: PointerEvent): void {
@@ -260,6 +287,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", clearViewedUnread);
   window.removeEventListener("pointermove", onDragMove);
   window.removeEventListener("pointerup", endDrag);
+  window.removeEventListener("pointercancel", endDrag);
   window.removeEventListener("pointermove", onResizeMove);
   window.removeEventListener("pointerup", endResize);
   document.body.style.cursor = "";
@@ -269,6 +297,21 @@ watch(
   tabId,
   (id) => {
     if (isDocActive()) ensureConversation(id);
+  },
+  { immediate: true },
+);
+
+// 每个标签记住上次看到的选中节点；选区变化时恢复自动节点上下文（发送后暂停的逻辑依赖这里复位）。
+const lastSelectionByTab = new Map<string, string | null>();
+watch(
+  [tabId, () => ui.selection.at(-1) ?? null],
+  ([id, selected]) => {
+    const previous = lastSelectionByTab.get(id);
+    lastSelectionByTab.set(id, selected);
+    if (previous !== undefined && previous !== selected) {
+      const c = conversationMap[id];
+      if (c) c.nodeContextDismissed = false;
+    }
   },
   { immediate: true },
 );
@@ -355,7 +398,7 @@ async function send(): Promise<void> {
       showToast(t("ai.queue.full", { max: MAX_AGENT_QUEUE }), "error");
       return;
     }
-    if (!enqueueAgentMessage(c.tabId, c.draft, c.attachments) && c.queue.length >= MAX_AGENT_QUEUE) {
+    if (!enqueueAgentMessage(c.tabId, c.draft, c.attachments, nodeContext.value) && c.queue.length >= MAX_AGENT_QUEUE) {
       showToast(t("ai.queue.full", { max: MAX_AGENT_QUEUE }), "error");
     }
     return;
@@ -366,7 +409,7 @@ async function send(): Promise<void> {
   atBottom.value = true;
   hasNewBelow.value = false;
   void nextTick(scrollToBottomInstant);
-  await sendAgentMessage(c.tabId, text, attachments);
+  await sendAgentMessage(c.tabId, text, attachments, nodeContext.value);
   focusComposer();
 }
 

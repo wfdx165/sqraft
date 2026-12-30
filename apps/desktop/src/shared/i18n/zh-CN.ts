@@ -323,6 +323,7 @@ export const zhCN = {
   "welcome.recent": "最近打开",
   "welcome.recentEmpty": "打开过的文件会出现在这里",
   "welcome.recentMissing": "文件已移动或删除",
+  "welcome.recentRemove": "从最近列表移除",
   "welcome.recentClear": "清空",
   "welcome.recentClearConfirm": "确认清空？",
   "welcome.prompts.idle": "接入后可以这样用",

@@ -42,6 +42,8 @@ export interface AgentFileAttachment {
   truncated?: boolean;
   /** 是否已随某条用户消息自动注入请求 */
   injected?: boolean;
+  /** 属于某个排队消息（queue item id）：输入框隐藏、不进入待发送列表，执行该队列项时注入 */
+  queuedFor?: string;
   /** 由输入坞 `@` 选中的工作区文件（相对路径作 name；不触发 design.md 特殊分支） */
   mention?: boolean;
 }
@@ -135,6 +137,10 @@ export function isParsingAttachments(tabId: string): boolean {
   return (attachmentParsingMap[tabId]?.length ?? 0) > 0;
 }
 
+export function parsingAttachmentIds(tabId: string): string[] {
+  return [...(attachmentParsingMap[tabId] ?? [])];
+}
+
 function markParsing(tabId: string, id: string): void {
   const current = attachmentParsingMap[tabId] ?? [];
   if (!current.includes(id)) attachmentParsingMap[tabId] = [...current, id];
@@ -148,23 +154,75 @@ function unmarkParsing(tabId: string, id: string): void {
   else delete attachmentParsingMap[tabId];
 }
 
-/** 尚未随消息发送的非 design.md 附件（design.md 由系统提示单独注入）。 */
+/** 当前草稿里待发送的附件（未注入、未入队；排除自动注入的 design.md）。 */
+function isPendingAttachment(file: AgentFileAttachment): boolean {
+  return file.status === "ready" && !file.injected && !file.queuedFor && !isAiDesignFile(file.name);
+}
+
+/** 尚未随消息发送、且未入队的非 design.md 附件（design.md 由系统提示单独注入）。 */
 export function pendingAttachmentsForTab(tabId: string): AgentFileAttachment[] {
-  return filesForTab(tabId).filter(
-    (file) => file.status === "ready" && !file.injected && !isAiDesignFile(file.name),
-  );
+  return filesForTab(tabId).filter(isPendingAttachment);
+}
+
+/** 输入框上方应显示的附件 chip：草稿待发送与解析中的附件；已入队 / 已注入的基础历史不显示。 */
+export function visibleFileAttachmentsForTab(tabId: string): AgentFileAttachment[] {
+  return filesForTab(tabId).filter((file) => !file.injected && !file.queuedFor);
 }
 
 export function hasPendingAttachments(tabId: string): boolean {
   return pendingAttachmentsForTab(tabId).some((file) => file.content.length > 0);
 }
 
+/** 当前草稿占用的文件名额（已注入 / 已入队的附件不再占新草稿的名额）。 */
+function draftAttachmentCount(files: readonly AgentFileAttachment[]): number {
+  return files.filter((file) => !file.injected && !file.queuedFor).length;
+}
+
+/** 把待发送附件标记为属于某个队列项；隐藏 chip、退出 pending，执行队列项时再注入。 */
+export function markAttachmentsQueued(tabId: string, ids: string[], queueId: string): void {
+  if (ids.length === 0) return;
+  const wanted = new Set(ids);
+  const current = filesForTab(tabId);
+  if (current.length === 0) return;
+  attachedFilesMap[tabId] = current.map((file) =>
+    wanted.has(file.id) ? { ...file, queuedFor: queueId } : file,
+  );
+}
+
+/** 丢弃被移除 / 清空的队列项对应的附件（传入 queueIds 只清理这些队列项；不传清理全部 queuedFor）。 */
+export function discardQueuedAttachments(tabId: string, queueIds?: ReadonlySet<string>): void {
+  const current = filesForTab(tabId);
+  if (current.length === 0) return;
+  const next = current.filter((file) => {
+    if (!file.queuedFor) return true;
+    return queueIds ? !queueIds.has(file.queuedFor) : false;
+  });
+  if (next.length === current.length) return;
+  if (next.length === 0) delete attachedFilesMap[tabId];
+  else attachedFilesMap[tabId] = next;
+}
+
+/**
+ * 标记附件已随消息注入：清掉 queuedFor、设 injected=true；
+ * 同名旧已注入记录被新注入替换（队列中的同名未来项保留，不在这里动）。
+ */
 export function markAttachmentsInjected(tabId: string, ids: string[]): void {
   if (ids.length === 0) return;
   const wanted = new Set(ids);
   const current = filesForTab(tabId);
   if (current.length === 0) return;
-  attachedFilesMap[tabId] = current.map((file) => (wanted.has(file.id) ? { ...file, injected: true } : file));
+  const names = new Set(current.filter((file) => wanted.has(file.id)).map((file) => file.name));
+  const next = current
+    .filter((file) => {
+      if (wanted.has(file.id)) return true;
+      if (file.injected && !file.queuedFor && names.has(file.name)) return false;
+      return true;
+    })
+    .map((file) =>
+      wanted.has(file.id) ? { ...file, injected: true, queuedFor: undefined } : file,
+    );
+  if (next.length === 0) delete attachedFilesMap[tabId];
+  else attachedFilesMap[tabId] = next;
 }
 
 /**
@@ -306,6 +364,7 @@ async function parseAttachmentPlaceholder(
   file: File,
   id: string,
   kind: AiAttachmentKind,
+  onFailed?: (id: string) => void,
 ): Promise<void> {
   const placeholder = filesForTab(tabId).find((item) => item.id === id);
   if (!placeholder) return;
@@ -357,11 +416,23 @@ async function parseAttachmentPlaceholder(
     }
     const code = error instanceof AttachmentUiError ? error.code : "unreadable";
     showToast(attachmentErrorMessage(code), "error");
+    if (index >= 0) onFailed?.(id);
   }
 }
 
+export interface AttachAgentFilesOptions {
+  /** 占位创建后同步回调（contenteditable 输入框据此在光标处插入原子文件 chip） */
+  onPlaceholder?: (file: AgentFileAttachment) => void;
+  /** 解析失败且占位被移除后回调（移除对应内联 chip） */
+  onFailed?: (id: string) => void;
+}
+
 /** 添加文本 / Word / PPT / PDF 附件：先放解析中占位，解析完成后更新；失败移除并 toast。 */
-export async function attachAgentFiles(tabId: string, files: File[]): Promise<void> {
+export async function attachAgentFiles(
+  tabId: string,
+  files: File[],
+  options: AttachAgentFilesOptions = {},
+): Promise<void> {
   if (files.length === 0) return;
   const tasks: Array<{ file: File; id: string; kind: AiAttachmentKind }> = [];
   for (const file of files) {
@@ -381,15 +452,18 @@ export async function attachAgentFiles(tabId: string, files: File[]): Promise<vo
       continue;
     }
     const current = [...filesForTab(tabId)];
-    const existingIndex = current.findIndex((entry) => entry.name === file.name);
-    if (existingIndex < 0 && current.length >= MAX_ATTACHED_FILES) {
+    // 只替换当前草稿里的同名待发送附件；已入队 / 已注入的同名历史保留，供队列执行与 read_file 使用。
+    const existingIndex = current.findIndex(
+      (entry) => entry.name === file.name && !entry.injected && !entry.queuedFor,
+    );
+    if (existingIndex < 0 && draftAttachmentCount(current) >= MAX_ATTACHED_FILES) {
       showToast(t("ai.input.fileCountLimit", { max: MAX_ATTACHED_FILES }), "error");
       break;
     }
     if (existingIndex >= 0) current.splice(existingIndex, 1);
     fileSeq += 1;
     const id = `file_${Date.now()}_${fileSeq}`;
-    current.push({
+    const placeholder: AgentFileAttachment = {
       id,
       name: file.name,
       size: file.size,
@@ -397,15 +471,17 @@ export async function attachAgentFiles(tabId: string, files: File[]): Promise<vo
       kind,
       status: "parsing",
       injected: false,
-    });
+    };
+    current.push(placeholder);
     attachedFilesMap[tabId] = current;
     markParsing(tabId, id);
+    options.onPlaceholder?.(placeholder);
     tasks.push({ file, id, kind });
   }
   if (tasks.length === 0) return;
   await Promise.all(
     tasks.map((task) =>
-      parseAttachmentPlaceholder(tabId, task.file, task.id, task.kind).finally(() =>
+      parseAttachmentPlaceholder(tabId, task.file, task.id, task.kind, options.onFailed).finally(() =>
         unmarkParsing(tabId, task.id),
       ),
     ),
@@ -437,10 +513,13 @@ export function validateWorkspaceAttachment(
     return false;
   }
   const current = filesForTab(tabId);
-  const existing = current.find((item) => item.name === entry.path);
+  // 只在当前草稿的待发送附件里查同名；已入队 / 已注入的同名文件允许再次引用到下一份草稿。
+  const existing = current.find(
+    (item) => item.name === entry.path && !item.injected && !item.queuedFor,
+  );
   // 同一工作区相对路径只允许一个 mention 引用（候选列表已过滤，这里防快速重复选择 / 状态未刷新的竞态）。
   if (existing?.mention) return false;
-  if (!existing && current.length >= MAX_ATTACHED_FILES) {
+  if (!existing && draftAttachmentCount(current) >= MAX_ATTACHED_FILES) {
     showToast(t("ai.input.fileCountLimit", { max: MAX_ATTACHED_FILES }), "error");
     return false;
   }
@@ -449,8 +528,8 @@ export function validateWorkspaceAttachment(
 
 /**
  * 把 `@` 选中的工作区文本 / 文档加入附件（先占位 parsing，主进程读取并解析后填充；失败移除占位并按错误码 toast）。
- * 同一相对路径已有 mention 附件时幂等返回成功、不重复读取；手动选择的同名附件（非 mention）被替换为 mention 附件。
- * 不把根目录 design.md 当作设计规范来源（自动规范仍独立生效）。
+ * 当前草稿同一相对路径已有 mention 附件时幂等返回成功、不重复读取；手动选择的同名待发送附件被替换为 mention 附件；
+ * 已入队 / 已注入的同名历史不替换，追加为新的待发送条目。不把根目录 design.md 当作设计规范来源（自动规范仍独立生效）。
  */
 export async function attachWorkspaceFile(
   tabId: string,
@@ -459,7 +538,10 @@ export async function attachWorkspaceFile(
   options: WorkspaceAttachOptions = {},
 ): Promise<WorkspaceAttachOutcome> {
   const current = [...filesForTab(tabId)];
-  const existingIndex = current.findIndex((item) => item.name === entry.path);
+  // 只处理当前草稿里的同名待发送附件；已入队 / 已注入的同名条目保留，追加新的待发送条目。
+  const existingIndex = current.findIndex(
+    (item) => item.name === entry.path && !item.injected && !item.queuedFor,
+  );
   if (existingIndex >= 0 && current[existingIndex]!.mention) return { ok: true };
   if (existingIndex >= 0) current.splice(existingIndex, 1);
   fileSeq += 1;
@@ -517,6 +599,40 @@ export async function attachWorkspaceFile(
   } finally {
     unmarkParsing(tabId, id);
   }
+}
+
+/** 撤销 / 重做时恢复该标签的附件列表（只用于输入框内部历史栈）。 */
+export function restoreAttachmentStateForTab(tabId: string, files: readonly AgentFileAttachment[]): void {
+  if (files.length === 0) delete attachedFilesMap[tabId];
+  else attachedFilesMap[tabId] = files.map((file) => ({ ...file }));
+  const parsing = files.filter((file) => file.status === "parsing").map((file) => file.id);
+  if (parsing.length === 0) delete attachmentParsingMap[tabId];
+  else attachmentParsingMap[tabId] = parsing;
+}
+
+/** 同一会话内粘贴文件 chip：已有同目标待发送附件时复用，否则按快照恢复成待发送附件。 */
+export function restoreCopiedFileAttachment(
+  tabId: string,
+  snapshot: AgentFileAttachment,
+): AgentFileAttachment | null {
+  const current = filesForTab(tabId);
+  const existing = current.find(
+    (file) => file.name === snapshot.name && !file.injected && !file.queuedFor,
+  );
+  if (existing) return existing;
+  if (draftAttachmentCount(current) >= MAX_ATTACHED_FILES) {
+    showToast(t("ai.input.fileCountLimit", { max: MAX_ATTACHED_FILES }), "error");
+    return null;
+  }
+  fileSeq += 1;
+  const copy: AgentFileAttachment = {
+    ...snapshot,
+    id: `file_${Date.now()}_${fileSeq}`,
+    injected: false,
+    queuedFor: undefined,
+  };
+  attachedFilesMap[tabId] = [...current, copy];
+  return copy;
 }
 
 export function removeAgentFile(tabId: string, id: string): void {
@@ -586,7 +702,7 @@ async function runListFiles(session: TabSession): Promise<string> {
     hasWorkspace: Boolean(root),
     files,
     attached: filesForTab(session.id)
-      .filter((file) => file.status === "ready")
+      .filter((file) => file.status === "ready" && !file.queuedFor)
       .map((file) => file.name),
   });
 }
@@ -597,7 +713,12 @@ async function runReadFile(session: TabSession, args: Record<string, unknown>): 
   const attachedName = rawPath.startsWith("@attached/")
     ? rawPath.slice("@attached/".length)
     : rawPath.replace(/^\.\//, "");
-  const attached = filesForTab(session.id).find((file) => file.name === attachedName);
+  const sameName = filesForTab(session.id).filter((file) => file.name === attachedName);
+  // 优先当前已注入（正在执行的这一轮消息），其次非队列项（草稿），最后才考虑未来队列的快照。
+  const attached =
+    sameName.find((file) => file.injected) ??
+    sameName.find((file) => !file.queuedFor) ??
+    sameName[0];
   if (attached) {
     if (attached.status !== "ready") throw new Error("附件仍在解析中，请稍后再试");
     const sliced = sliceLines(attached.content, args.startLine, args.endLine);

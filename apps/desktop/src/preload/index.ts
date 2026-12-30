@@ -128,6 +128,8 @@ const api: SqraftApi = {
     list: () => ipcRenderer.invoke(CHANNELS.recentList) as Promise<RecentEntry[]>,
     putThumbnail: (request: RecentThumbnailRequest) =>
       ipcRenderer.invoke(CHANNELS.recentThumbnail, request) as Promise<void>,
+    remove: (path: string) =>
+      ipcRenderer.invoke(CHANNELS.recentRemove, path) as Promise<void>,
     clear: () => ipcRenderer.invoke(CHANNELS.recentClear) as Promise<void>,
   },
   update: {

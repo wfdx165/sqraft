@@ -9,6 +9,10 @@ import { hooks, ui } from "./store";
 import { t } from "./i18n";
 import { ensureEditable } from "./edit-guard";
 import { pasteAgentImageFromClipboard } from "./agent-input";
+import {
+  getAgentEditorPasteHandler,
+  matchAgentClipboardSnapshot,
+} from "./agent-editor-clipboard";
 
 function editableTarget(): HTMLElement | null {
   const el = document.activeElement as HTMLElement | null;
@@ -44,7 +48,22 @@ export async function pasteFromClipboard(): Promise<void> {
   // 1) 焦点在输入框：粘文本，绝不把图片塞进画布
   const target = editableTarget();
   if (target) {
-    // Agent 输入框：剪贴板有图片时先挂成附件（含 Finder 复制的图片文件），没有图片再按文本粘贴
+    const editor = target.closest<HTMLElement>(".input-editor");
+    const agentPaste = getAgentEditorPasteHandler(editor);
+    if (agentPaste) {
+      const text = await window.sqraft.app.readClipboardText();
+      // 先看应用内同会话 chip 快照（纯文本一致才算仍是我们复制的剪贴板）
+      const payload = text ? matchAgentClipboardSnapshot(agentPaste.sessionId(), text) : null;
+      if (payload) {
+        agentPaste.pastePayload(payload);
+        return;
+      }
+      // 图片（含 Finder 复制的图片文件）优先挂成附件
+      if (await pasteAgentImageFromClipboard()) return;
+      if (text) agentPaste.pasteText(text);
+      return;
+    }
+    // Agent 旧 textarea 兜底：剪贴板有图片时先挂成附件，没有图片再按文本粘贴
     if (target.tagName === "TEXTAREA" && target.closest(".agent-panel")) {
       if (await pasteAgentImageFromClipboard()) return;
     }

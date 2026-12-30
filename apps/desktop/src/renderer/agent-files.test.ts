@@ -41,16 +41,19 @@ const {
   cachedDesignSpec,
   clearAgentFiles,
   designSpecUi,
+  discardQueuedAttachments,
   filesForTab,
   hasPendingAttachments,
   isParsingAttachments,
   markAttachmentsInjected,
+  markAttachmentsQueued,
   pendingAttachmentsForTab,
   refreshDesignSpec,
   removeAgentFile,
   runAgentFileTool,
   updateDesignSpecInjection,
   validateWorkspaceAttachment,
+  visibleFileAttachmentsForTab,
   workspaceRootOfPath,
 } = await import("./agent-files");
 const { classifyAgentInputFiles } = await import("./agent-input");
@@ -554,6 +557,88 @@ describe("Agent 本地文件上下文", () => {
     await attachWorkspaceFile(tab.id, "/tmp/project", { path: "docs/design.md", kind: "text", size: 15 });
     expect(pendingAttachmentsForTab(tab.id).map((file) => file.name)).toEqual(["docs/design.md"]);
     expect(buildAttachmentInjection(pendingAttachmentsForTab(tab.id), 4_000)).toContain("--- File: docs/design.md (text) ---");
+  });
+
+  it("附件生命周期：解析中 / 待发送可见，入队与已注入隐藏；入队条目可丢弃，已注入保留可读", async () => {
+    const tab = newTab({ path: "/tmp/project/doc.sqraft", name: "doc.sqraft" });
+    await attachAgentFiles(tab.id, [textFile("prd.md", "PRD 需求")]);
+    expect(visibleFileAttachmentsForTab(tab.id).map((file) => file.name)).toEqual(["prd.md"]);
+    expect(pendingAttachmentsForTab(tab.id).map((file) => file.name)).toEqual(["prd.md"]);
+    const id = filesForTab(tab.id)[0]!.id;
+
+    markAttachmentsQueued(tab.id, [id], "q1");
+    expect(filesForTab(tab.id)[0]).toMatchObject({ name: "prd.md", queuedFor: "q1" });
+    expect(visibleFileAttachmentsForTab(tab.id)).toEqual([]);
+    expect(pendingAttachmentsForTab(tab.id)).toEqual([]);
+    expect(hasPendingAttachments(tab.id)).toBe(false);
+
+    markAttachmentsInjected(tab.id, [id]);
+    expect(filesForTab(tab.id)[0]).toMatchObject({ name: "prd.md", injected: true });
+    expect(filesForTab(tab.id)[0]?.queuedFor).toBeUndefined();
+    expect(visibleFileAttachmentsForTab(tab.id)).toEqual([]);
+    const read = JSON.parse(
+      await runAgentFileTool(tab, "read_file", { path: "@attached/prd.md" }),
+    ) as { content: string };
+    expect(read.content).toBe("PRD 需求");
+
+    // 已入队但未执行的附件被丢弃后不残留
+    await attachAgentFiles(tab.id, [textFile("queued.md", "队列内容")]);
+    const queuedId = filesForTab(tab.id).find((file) => file.name === "queued.md")!.id;
+    markAttachmentsQueued(tab.id, [queuedId], "q2");
+    discardQueuedAttachments(tab.id, new Set(["q2"]));
+    expect(filesForTab(tab.id).some((file) => file.name === "queued.md")).toBe(false);
+    expect(visibleFileAttachmentsForTab(tab.id)).toEqual([]);
+  });
+
+  it("已注入同名文件可再次附加；新附件注入后替换旧同名已注入记录", async () => {
+    const tab = newTab();
+    await attachAgentFiles(tab.id, [textFile("prd.md", "旧内容")]);
+    const oldId = filesForTab(tab.id)[0]!.id;
+    markAttachmentsInjected(tab.id, [oldId]);
+    expect(visibleFileAttachmentsForTab(tab.id)).toEqual([]);
+
+    // 发送后再次附加同名文件（草稿占用新名额，不替换旧的已注入记录）
+    await attachAgentFiles(tab.id, [textFile("prd.md", "新内容")]);
+    expect(filesForTab(tab.id)).toHaveLength(2);
+    const pending = visibleFileAttachmentsForTab(tab.id);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ name: "prd.md", content: "新内容" });
+    expect(pendingAttachmentsForTab(tab.id)).toHaveLength(1);
+
+    markAttachmentsInjected(tab.id, [pending[0]!.id]);
+    expect(filesForTab(tab.id)).toHaveLength(1);
+    expect(filesForTab(tab.id)[0]).toMatchObject({ name: "prd.md", content: "新内容", injected: true });
+    const read = JSON.parse(
+      await runAgentFileTool(tab, "read_file", { path: "@attached/prd.md" }),
+    ) as { content: string };
+    expect(read.content).toBe("新内容");
+  });
+
+  it("@ 已发送的同名文件可再次选中，新的待发送条目与旧已注入记录并存；再次发送时替换旧记录", async () => {
+    const tab = newTab({ path: "/tmp/project/doc.sqraft", name: "doc.sqraft" });
+    readWorkspaceAttachment.mockResolvedValueOnce({ ok: true, kind: "text", content: "第一次", truncated: false });
+    await attachWorkspaceFile(tab.id, "/tmp/project", { path: "notes.md", kind: "text", size: 3 });
+    markAttachmentsInjected(tab.id, [filesForTab(tab.id)[0]!.id]);
+    expect(filesForTab(tab.id)[0]).toMatchObject({ name: "notes.md", injected: true, mention: true });
+
+    expect(validateWorkspaceAttachment(tab.id, { path: "notes.md", kind: "text", size: 3 })).toBe(true);
+    readWorkspaceAttachment.mockResolvedValueOnce({ ok: true, kind: "text", content: "第二次", truncated: false });
+    const outcome = await attachWorkspaceFile(tab.id, "/tmp/project", {
+      path: "notes.md",
+      kind: "text",
+      size: 3,
+    });
+    expect(outcome).toEqual({ ok: true });
+    expect(readWorkspaceAttachment).toHaveBeenCalledTimes(2);
+    expect(filesForTab(tab.id)).toHaveLength(2);
+    const pending = visibleFileAttachmentsForTab(tab.id);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ name: "notes.md", content: "第二次", mention: true });
+    expect(pending[0]?.injected).toBe(false);
+
+    markAttachmentsInjected(tab.id, [pending[0]!.id]);
+    expect(filesForTab(tab.id)).toHaveLength(1);
+    expect(filesForTab(tab.id)[0]).toMatchObject({ content: "第二次", injected: true });
   });
 
   it("附件文件按图片 / 文本 / 文档 / 旧版 Office / 不支持分类", () => {

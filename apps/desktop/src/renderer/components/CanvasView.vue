@@ -30,6 +30,7 @@ import {
   type Viewport,
 } from "@sqraft/render";
 import { ensureAssetDecoded, imageFor, imagePending } from "../assets";
+import { isEditableEventTarget } from "../editable-target";
 import {
   dropImages,
   insertImages,
@@ -933,9 +934,8 @@ function onRenameKey(e: KeyboardEvent) {
 
 /** 右键：页面本体 → 页面菜单，元素 → 元素菜单；空白处不弹（先点一下对象）。 */
 function onContextMenu(e: MouseEvent): void {
-  // 行内文本编辑 / 改名输入框：保留系统菜单（复制、粘贴）
-  const target = e.target as HTMLElement | null;
-  if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
+  // 行内文本编辑 / 改名输入框与 contenteditable 编辑器：保留系统菜单（复制、粘贴）
+  if (isEditableEventTarget(e.target)) return;
   e.preventDefault();
   if (!canvasRef.value) return;
   commitEditors();
@@ -2438,8 +2438,7 @@ function onWheel(e: WheelEvent) {
 function onKey(e: KeyboardEvent) {
   // 演示模式是只读播放层：画布的 Esc / 删除 / 微移全部让位
   if (ui.presenter) return;
-  const target = e.target as HTMLElement;
-  if (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
+  if (isEditableEventTarget(e.target)) return;
   if (e.type !== "keydown") return;
 
   // 草稿期间优先处理：撤销上一个锚点 / 结束路径（不触碰文档撤销栈）

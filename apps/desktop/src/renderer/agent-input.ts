@@ -175,6 +175,17 @@ export async function attachWorkspaceImage(
   return { ok: true };
 }
 
+/** 同一会话内粘贴 @ 图片 chip 时恢复图片附件；已有同 id 直接复用。 */
+export function restoreCopiedAgentImage(tabId: string, image: AgentImageAttachment): boolean {
+  const c = conversationMap[tabId];
+  if (!c) return false;
+  if (c.attachments.some((item) => item.id === image.id)) return true;
+  if (!conversationSupportsVision(c)) return false;
+  if (MAX_AGENT_IMAGES - c.attachments.length <= 0) return false;
+  c.attachments.push({ ...image });
+  return true;
+}
+
 /** 剪贴板字节（主进程按 magic bytes 返回 PNG/JPEG/WebP/GIF）→ File；认不出返回 null。 */
 export function agentImageFileFromBytes(input: Uint8Array, name: string): File | null {
   const bytes = normalizeBytes(input);

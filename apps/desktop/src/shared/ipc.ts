@@ -824,6 +824,8 @@ export interface SqraftApi {
     list(): Promise<RecentEntry[]>;
     /** 打开文件后补一张封面（旧版保存的文件没有封面）；失败不影响打开 */
     putThumbnail(request: RecentThumbnailRequest): Promise<void>;
+    /** 移除单条最近记录（只删列表记录与封面缓存，不删除磁盘文件） */
+    remove(path: string): Promise<void>;
     /** 清空最近列表与封面缓存（文件本身不动） */
     clear(): Promise<void>;
   };
@@ -1046,6 +1048,7 @@ export const CHANNELS = {
   appShowLicenses: "app:show-licenses",
   recentList: "recent:list",
   recentThumbnail: "recent:thumbnail",
+  recentRemove: "recent:remove",
   recentClear: "recent:clear",
   updateState: "update:state",
   updateCheck: "update:check",

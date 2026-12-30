@@ -323,6 +323,7 @@ export const jaJP: Record<keyof typeof zhCN, string> = {
   "welcome.recent": "最近使った項目",
   "welcome.recentEmpty": "開いたファイルがここに表示されます",
   "welcome.recentMissing": "ファイルが移動または削除されました",
+  "welcome.recentRemove": "最近の一覧から削除",
   "welcome.recentClear": "クリア",
   "welcome.recentClearConfirm": "すべて消去？",
   "welcome.prompts.idle": "接続後にできること",

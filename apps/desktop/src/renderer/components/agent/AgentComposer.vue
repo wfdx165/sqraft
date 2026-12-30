@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { AiModelInfo, AiWorkspaceAttachmentFile } from "../../../shared/ipc";
-import type { AgentConversation } from "../../agent";
+import type { AgentConversation, AgentImageAttachment } from "../../agent";
 import { MAX_AGENT_QUEUE } from "../../agent";
 import {
   addAgentImageFiles,
@@ -9,6 +9,7 @@ import {
   attachWorkspaceImage,
   classifyAgentInputFiles,
   newAgentImageId,
+  restoreCopiedAgentImage,
   validateWorkspaceImage,
 } from "../../agent-input";
 import {
@@ -17,19 +18,20 @@ import {
   designSpecUi,
   filesForTab,
   isParsingAttachments,
+  parsingAttachmentIds,
   refreshDesignSpec,
-  removeAgentFile,
+  restoreAttachmentStateForTab,
+  restoreCopiedFileAttachment,
   validateWorkspaceAttachment,
   workspaceRootForTab,
+  type AgentFileAttachment,
 } from "../../agent-files";
 import {
   detectTypedMention,
   filterMentionFiles,
-  insertMentionReference,
   mentionArrowTarget,
   mentionDeleteRange,
   mentionKindBadge,
-  mentionSegments,
   mentionSpanAt,
   mentionTargetsEqual,
   mentionUnitRange,
@@ -39,17 +41,37 @@ import {
   normalizeMentionSelection,
   normalizeMentionSpans,
   refreshMentionToken,
-  removeMentionTokens,
   splitMentionPath,
-  updateMentionSpans,
   type MentionSpan,
   type MentionSpanTarget,
-  type MentionTextEdit,
-  type MentionToken,
 } from "../../agent-mention";
+import {
+  chipLabel,
+  chipTarget,
+  findChipById,
+  getEditorCaret,
+  getEditorSelection,
+  insertChipAtOffsets,
+  insertPlainText,
+  mergeSnapshotFiles,
+  removeChipFromDom,
+  renderEditorDom,
+  serializeEditorDom,
+  serializeSelectedFragment,
+  setEditorSelection,
+  type ChipClipboardPayload,
+  type ChipClipboardSegment,
+} from "../../agent-editor";
+import {
+  matchAgentClipboardSnapshot,
+  registerAgentEditorPasteHandler,
+  rememberAgentClipboardSnapshot,
+} from "../../agent-editor-clipboard";
+import { selectedAgentNode } from "../../agent-node-context";
 import { isAcceptedAgentImage } from "../../agent-images";
 import { AI_DOCUMENT_ACCEPT, AI_TEXT_ACCEPT } from "../../../shared/ai-files";
 import { classifyAgentPaste } from "../../agent-panel-interactions";
+import { docStore, ui } from "../../store";
 import { t } from "../../i18n";
 import { showToast } from "../../toast";
 import Icon from "../Icon.vue";
@@ -81,16 +103,18 @@ const emit = defineEmits<{
 const IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
 const fileAccept = `${IMAGE_ACCEPT},${AI_TEXT_ACCEPT},${AI_DOCUMENT_ACCEPT}`;
 
-const textareaEl = ref<HTMLTextAreaElement | null>(null);
+const editorEl = ref<HTMLDivElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const mentionListEl = ref<HTMLElement | null>(null);
 const dragOver = ref(false);
-const inputScrollTop = ref(0);
-const draftSegments = computed(() => mentionSegments(props.conv.draft, props.conv.mentionSpans ?? []));
-const attachedTextFiles = computed(() => filesForTab(props.conv.tabId));
-const parsingAttachments = computed(() => isParsingAttachments(props.conv.tabId));
 const designSpec = computed(() => designSpecUi[props.conv.tabId] ?? null);
 const workspaceRoot = computed(() => workspaceRootForTab(props.conv.tabId));
+const parsingAttachments = computed(() => isParsingAttachments(props.conv.tabId));
+
+const selectedNode = computed(() => selectedAgentNode(docStore.doc.nodes, ui.selection));
+const nodeContext = computed(() =>
+  props.conv.nodeContextDismissed ? null : selectedNode.value,
+);
 
 interface MentionPopupState {
   open: boolean;
@@ -139,74 +163,20 @@ const mentionLimitHint = computed(
   () => mention.open && !mention.loading && !mention.failed && mention.truncated,
 );
 
+interface EditorSnapshot {
+  draft: string;
+  spans: MentionSpan[];
+  files: AgentFileAttachment[];
+  images: AgentImageAttachment[];
+  caret: number;
+}
+
+const MAX_UNDO = 100;
 let composing = false;
 let lastDraftValue = props.conv.draft;
-let snappingSelection = false;
-/** `beforeinput` 前记录的旧选区（外部 / 内部程序化编辑也会显式写入），用于精确映射 span */
-let pendingEdit: MentionTextEdit | null = null;
-let compositionEdit: MentionTextEdit | null = null;
-
-function hasSpanForTarget(spans: readonly MentionSpan[], target: MentionSpanTarget): boolean {
-  return spans.some((span) => mentionTargetsEqual(span.target, target));
-}
-
-function removeAttachmentForSpan(span: MentionSpan): void {
-  const target = span.target;
-  if (target.kind === "image") {
-    emit("remove-attachment", target.id);
-    return;
-  }
-  const file = filesForTab(props.conv.tabId).find((item) => item.name === target.name);
-  if (file) removeAgentFile(props.conv.tabId, file.id);
-}
-
-/** 文本变化后按显式编辑区间平移 / 丢弃 span；被丢弃的 span 若已无其他 token 引用，联动移除对应附件。 */
-function applySpanUpdate(prev: string, next: string, edit: MentionTextEdit): void {
-  const update = updateMentionSpans(prev, next, props.conv.mentionSpans ?? [], edit);
-  props.conv.mentionSpans = update.spans;
-  for (const span of update.dropped) {
-    if (!hasSpanForTarget(update.spans, span.target)) removeAttachmentForSpan(span);
-  }
-}
-
-/** 按断言移除输入框 token 并同步草稿；返回移除的 spans 供调用方联动附件。 */
-function removeTokensMatching(match: (span: MentionSpan) => boolean): MentionSpan[] {
-  const result = removeMentionTokens(props.conv.draft, props.conv.mentionSpans ?? [], match);
-  if (result.removed.length === 0) return [];
-  props.conv.mentionSpans = result.spans;
-  lastDraftValue = result.value;
-  emit("draft-input", result.value);
-  return result.removed;
-}
-
-/** 反向联动：移除附件 chip 时，删掉输入框里指向它的所有 `@文件名 ` token。 */
-function removeTokensByTarget(target: MentionSpanTarget): void {
-  removeTokensMatching((span) => mentionTargetsEqual(span.target, target));
-}
-
-/** 附件添加失败：仅在原会话中精确回滚本次插入的 token（id 命中才删，避免误删重新选择的新 token）。 */
-function rollbackMentionSpan(conv: AgentConversation, spanId: string): void {
-  if (props.conv !== conv) return;
-  const spans = props.conv.mentionSpans ?? [];
-  if (!spans.some((span) => span.id === spanId)) return;
-  const removed = removeTokensMatching((span) => span.id === spanId);
-  const remaining = props.conv.mentionSpans ?? [];
-  for (const span of removed) {
-    if (!hasSpanForTarget(remaining, span.target)) removeAttachmentForSpan(span);
-  }
-}
-
-function normalizeSelectionNow(): void {
-  const el = textareaEl.value;
-  if (!el || snappingSelection) return;
-  const start = el.selectionStart ?? 0;
-  const end = el.selectionEnd ?? 0;
-  const next = normalizeMentionSelection(el.value, props.conv.mentionSpans ?? [], start, end);
-  if (next.start === start && next.end === end) return;
-  snappingSelection = true;
-  el.setSelectionRange(next.start, next.end);
-  snappingSelection = false;
-}
+let currentSnapshot: EditorSnapshot | null = null;
+let undoStack: EditorSnapshot[] = [];
+let redoStack: EditorSnapshot[] = [];
 
 function closeMention(): void {
   if (!mention.open) return;
@@ -215,6 +185,216 @@ function closeMention(): void {
   mention.loading = false;
   mention.files = [];
   mention.activeIndex = 0;
+}
+
+function hasSpanForTarget(spans: readonly MentionSpan[], target: MentionSpanTarget): boolean {
+  return spans.some((span) => mentionTargetsEqual(span.target, target));
+}
+
+function attachmentForTarget(target: MentionSpanTarget): AgentFileAttachment | AgentImageAttachment | null {
+  if (target.kind === "image") {
+    return props.conv.attachments.find((image) => image.id === target.id) ?? null;
+  }
+  const files = filesForTab(props.conv.tabId);
+  return (
+    files.find((file) => file.name === target.name && !file.injected && !file.queuedFor) ??
+    files.find((file) => file.name === target.name) ??
+    null
+  );
+}
+
+function removeAttachmentForSpan(span: MentionSpan): void {
+  const target = span.target;
+  if (target.kind === "image") {
+    emit("remove-attachment", target.id);
+    return;
+  }
+  const file = filesForTab(props.conv.tabId).find(
+    (item) => item.name === target.name && !item.injected && !item.queuedFor,
+  );
+  if (file) removeAgentFile(props.conv.tabId, file.id);
+}
+
+function syncChipStates(): void {
+  const el = editorEl.value;
+  if (!el) return;
+  for (const chip of Array.from(el.querySelectorAll<HTMLElement>(".mention-chip"))) {
+    const target = chipTarget(chip);
+    if (!target) continue;
+    const label = chipLabel(chip);
+    const labelEl = chip.querySelector<HTMLElement>(".mention-chip-label");
+    if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    const metaEl = chip.querySelector<HTMLElement>(".mention-chip-meta");
+    let meta = "";
+    let title = label;
+    let parsing = false;
+    if (target.kind === "image") {
+      const image = attachmentForTarget(target);
+      if (image && "width" in image) title = `${label} · ${image.width}×${image.height}`;
+    } else {
+      const file = attachmentForTarget(target);
+      if (file && "status" in file) {
+        const metaParts = [file.kind.toUpperCase()];
+        if (file.status === "parsing") {
+          parsing = true;
+          meta = ` · ${t("ai.input.fileParsing")}`;
+          metaParts.push(t("ai.input.fileParsing"));
+        } else {
+          if (typeof file.pages === "number") {
+            metaParts.push(t("ai.input.attachmentPages", { pages: file.pages }));
+          }
+          if (file.truncated === true) {
+            metaParts.push(t("ai.input.attachmentTruncated"));
+            meta = ` · ${t("ai.input.attachmentTruncated")}`;
+          } else if (typeof file.pages === "number") {
+            meta = ` · ${file.pages}P`;
+          }
+        }
+        title = `${label} · ${metaParts.join(" · ")}`;
+      }
+    }
+    chip.classList.toggle("parsing", parsing);
+    chip.classList.toggle("invalid", !attachmentForTarget(target));
+    chip.title = title;
+    if (metaEl) metaEl.textContent = meta;
+  }
+}
+
+function updateEditorEmptyClass(): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const empty = serializeEditorDom(el).text.length === 0;
+  el.classList.toggle("is-empty", empty);
+}
+
+function captureSnapshot(): EditorSnapshot {
+  const el = editorEl.value;
+  const serialized = el
+    ? serializeEditorDom(el)
+    : { text: props.conv.draft, spans: props.conv.mentionSpans ?? [] };
+  return {
+    draft: serialized.text,
+    spans: serialized.spans.map((span) => ({ ...span, target: { ...span.target } })),
+    files: filesForTab(props.conv.tabId).map((file) => ({ ...file })),
+    images: props.conv.attachments.map((image) => ({ ...image })),
+    caret: el ? getEditorCaret(el) : serialized.text.length,
+  };
+}
+
+function pushUndoCurrent(): void {
+  if (!currentSnapshot) return;
+  undoStack.push(currentSnapshot);
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack = [];
+}
+
+function purgeFileFromSnapshots(fileId: string): void {
+  const strip = (snapshot: EditorSnapshot) => {
+    snapshot.files = snapshot.files.filter((file) => file.id !== fileId);
+  };
+  for (const snapshot of undoStack) strip(snapshot);
+  for (const snapshot of redoStack) strip(snapshot);
+  if (currentSnapshot) strip(currentSnapshot);
+}
+
+function refreshSnapshotsAfterAttachmentChange(): void {
+  const liveFiles = filesForTab(props.conv.tabId);
+  const liveImages = props.conv.attachments;
+  const liveIds = new Set(liveFiles.map((file) => file.id));
+  const activeParsing = new Set(parsingAttachmentIds(props.conv.tabId));
+  const isDeadParsing = (file: AgentFileAttachment): boolean =>
+    file.status === "parsing" && !liveIds.has(file.id) && !activeParsing.has(file.id);
+  if (currentSnapshot) {
+    currentSnapshot.files = liveFiles.map((file) => ({ ...file }));
+    currentSnapshot.images = liveImages.map((image) => ({ ...image }));
+  }
+  const patchExisting = (snapshot: EditorSnapshot) => {
+    snapshot.files = snapshot.files
+      .filter((file) => !isDeadParsing(file))
+      .map((file) => liveFiles.find((item) => item.id === file.id) ?? file);
+    snapshot.images = snapshot.images.map((image) => liveImages.find((item) => item.id === image.id) ?? image);
+  };
+  for (const snapshot of undoStack) patchExisting(snapshot);
+  for (const snapshot of redoStack) patchExisting(snapshot);
+}
+
+function handleMentionTextChange(prevDraft: string, next: string, caret: number): void {
+  if (mention.open) {
+    const token = refreshMentionToken(next, caret, mention.start);
+    if (!token) {
+      closeMention();
+      return;
+    }
+    const changed = token.query !== mention.query;
+    mention.caret = token.caret;
+    mention.query = token.query;
+    if (changed) mention.activeIndex = 0;
+    return;
+  }
+  const token = detectTypedMention(prevDraft, next, caret);
+  if (token) openMentionAt(token.start, token.caret);
+}
+
+function syncFromDom(options: { pushUndo?: boolean; detectMention?: boolean } = {}): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const prevDraft = lastDraftValue;
+  const prevSpans = props.conv.mentionSpans ?? [];
+  const serialized = serializeEditorDom(el);
+  const spans = normalizeMentionSpans(serialized.text, serialized.spans);
+  if (options.pushUndo !== false) pushUndoCurrent();
+  props.conv.mentionSpans = spans;
+  lastDraftValue = serialized.text;
+  emit("draft-input", serialized.text);
+  for (const removed of prevSpans) {
+    if (!spans.some((span) => span.id === removed.id)) {
+      if (!hasSpanForTarget(spans, removed.target)) removeAttachmentForSpan(removed);
+    }
+  }
+  syncChipStates();
+  updateEditorEmptyClass();
+  currentSnapshot = captureSnapshot();
+  if (!composing && options.detectMention !== false) {
+    const selection = getEditorSelection(el);
+    handleMentionTextChange(prevDraft, serialized.text, selection ? selection.end : serialized.text.length);
+  }
+}
+
+function applySnapshot(snapshot: EditorSnapshot): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const mergedFiles = mergeSnapshotFiles(
+    snapshot.files,
+    filesForTab(props.conv.tabId),
+    new Set(parsingAttachmentIds(props.conv.tabId)),
+  );
+  restoreAttachmentStateForTab(props.conv.tabId, mergedFiles);
+  props.conv.attachments = snapshot.images.map((image) => ({ ...image }));
+  renderEditorDom(el, snapshot.draft, snapshot.spans);
+  props.conv.mentionSpans = normalizeMentionSpans(snapshot.draft, snapshot.spans);
+  lastDraftValue = snapshot.draft;
+  emit("draft-input", snapshot.draft);
+  syncChipStates();
+  updateEditorEmptyClass();
+  closeMention();
+  setEditorSelection(el, Math.max(0, Math.min(snapshot.caret, serializeEditorDom(el).text.length)));
+  currentSnapshot = captureSnapshot();
+}
+
+function undoEditor(): void {
+  if (composing || !currentSnapshot) return;
+  const previous = undoStack.pop();
+  if (!previous) return;
+  redoStack.push(currentSnapshot);
+  applySnapshot(previous);
+}
+
+function redoEditor(): void {
+  if (composing || !currentSnapshot) return;
+  const next = redoStack.pop();
+  if (!next) return;
+  undoStack.push(currentSnapshot);
+  applySnapshot(next);
 }
 
 function openMentionAt(start: number, caret: number): void {
@@ -254,75 +434,6 @@ function openMentionAt(start: number, caret: number): void {
     });
 }
 
-function handleMentionTextChange(next: string, caret: number): void {
-  if (mention.open) {
-    const token = refreshMentionToken(next, caret, mention.start);
-    if (!token) {
-      closeMention();
-      return;
-    }
-    const changed = token.query !== mention.query;
-    mention.caret = token.caret;
-    mention.query = token.query;
-    if (changed) mention.activeIndex = 0;
-    return;
-  }
-  const token = detectTypedMention(lastDraftValue, next, caret);
-  if (token) openMentionAt(token.start, token.caret);
-}
-
-function onBeforeInput(): void {
-  if (composing) return;
-  const el = textareaEl.value;
-  if (!el) return;
-  pendingEdit = { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 };
-}
-
-function onCompositionStart(): void {
-  composing = true;
-  pendingEdit = null;
-  const el = textareaEl.value;
-  compositionEdit = el
-    ? { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 }
-    : { start: 0, end: lastDraftValue.length };
-}
-
-function onCompositionEnd(): void {
-  composing = false;
-  const el = textareaEl.value;
-  if (!el) return;
-  const next = el.value;
-  const edit = compositionEdit ?? { start: 0, end: lastDraftValue.length };
-  compositionEdit = null;
-  pendingEdit = null;
-  applySpanUpdate(lastDraftValue, next, edit);
-  handleMentionTextChange(next, el.selectionStart ?? next.length);
-  lastDraftValue = next;
-}
-
-function onMentionCaretMaybeMoved(): void {
-  if (composing) return;
-  if (mention.open) {
-    const el = textareaEl.value;
-    if (!el) return;
-    if (el.selectionStart !== el.selectionEnd || (el.selectionStart ?? 0) !== mention.caret) closeMention();
-  }
-  normalizeSelectionNow();
-}
-
-function onInputScroll(): void {
-  inputScrollTop.value = textareaEl.value?.scrollTop ?? 0;
-}
-
-function onInputDoubleClick(): void {
-  const el = textareaEl.value;
-  if (!el) return;
-  const span = mentionSpanAt(el.value, props.conv.mentionSpans ?? [], el.selectionStart ?? 0);
-  if (!span) return;
-  const unit = mentionUnitRange(el.value, span);
-  el.setSelectionRange(unit.start, unit.end);
-}
-
 function scrollActiveMentionIntoView(): void {
   void nextTick(() => {
     const active = mentionListEl.value?.querySelector<HTMLElement>(`[data-index="${mention.activeIndex}"]`);
@@ -330,23 +441,174 @@ function scrollActiveMentionIntoView(): void {
   });
 }
 
-function focusTextarea(): void {
-  void nextTick(() => textareaEl.value?.focus());
+function focusEditor(): void {
+  void nextTick(() => {
+    const el = editorEl.value;
+    if (!el) return;
+    el.focus();
+    if (!getEditorSelection(el)) {
+      const end = serializeEditorDom(el).text.length;
+      setEditorSelection(el, end);
+    }
+  });
+}
+
+function focus(): void {
+  focusEditor();
+}
+
+defineExpose({ focus });
+
+function normalizeEditorSelectionNow(): void {
+  const el = editorEl.value;
+  if (!el || composing) return;
+  const selection = getEditorSelection(el);
+  if (!selection) return;
+  if (
+    mention.open &&
+    (selection.start !== selection.end || selection.end !== mention.caret)
+  ) {
+    closeMention();
+  }
+  const serialized = serializeEditorDom(el);
+  const normalized = normalizeMentionSelection(
+    serialized.text,
+    serialized.spans,
+    selection.start,
+    selection.end,
+  );
+  if (normalized.start !== selection.start || normalized.end !== selection.end) {
+    setEditorSelection(el, normalized.start, normalized.end);
+  }
+}
+
+function onEditorInput(event: InputEvent): void {
+  if (composing || event.isComposing) return;
+  syncFromDom({ pushUndo: true, detectMention: true });
+}
+
+function onCompositionStart(): void {
+  composing = true;
+}
+
+function onCompositionEnd(): void {
+  const before = currentSnapshot;
+  composing = false;
+  if (before) {
+    undoStack.push(before);
+    if (undoStack.length > MAX_UNDO) undoStack.shift();
+    redoStack = [];
+  }
+  syncFromDom({ pushUndo: false, detectMention: true });
+}
+
+function onEditorClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  const removeButton = target?.closest<HTMLElement>("[data-chip-remove]");
+  if (removeButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    const chip = removeButton.closest<HTMLElement>(".mention-chip");
+    if (chip) removeChipByUser(chip);
+    return;
+  }
+  normalizeEditorSelectionNow();
+}
+
+function onEditorDoubleClick(): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const selection = getEditorSelection(el);
+  if (!selection) return;
+  const serialized = serializeEditorDom(el);
+  const span = mentionSpanAt(serialized.text, serialized.spans, selection.end);
+  if (!span) return;
+  const unit = mentionUnitRange(serialized.text, span);
+  setEditorSelection(el, unit.start, unit.end);
+}
+
+function removeChipByUser(chip: HTMLElement): void {
+  const el = editorEl.value;
+  if (!el) return;
+  pushUndoCurrent();
+  const offset = removeChipFromDom(chip, true);
+  setEditorSelection(el, Math.min(offset, serializeEditorDom(el).text.length));
+  syncFromDom({ pushUndo: false, detectMention: false });
+  focusEditor();
+}
+
+function removeChipForFailedAttachment(fileId: string): void {
+  const el = editorEl.value;
+  if (!el) return;
+  purgeFileFromSnapshots(fileId);
+  const chip = findChipById(el, fileId);
+  if (!chip) return;
+  const offset = removeChipFromDom(chip, true);
+  setEditorSelection(el, Math.min(offset, serializeEditorDom(el).text.length));
+  syncFromDom({ pushUndo: false, detectMention: false });
+}
+
+function insertFileChipForPlaceholder(file: AgentFileAttachment): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const serialized = serializeEditorDom(el);
+  const selection = getEditorSelection(el) ?? {
+    start: serialized.text.length,
+    end: serialized.text.length,
+  };
+  pushUndoCurrent();
+  insertChipAtOffsets(
+    el,
+    selection.start,
+    selection.end,
+    `@${file.name}`,
+    file.id,
+    { kind: "file", name: file.name },
+    true,
+  );
+  syncFromDom({ pushUndo: false, detectMention: false });
+}
+
+function rollbackMentionSpan(conv: AgentConversation, spanId: string): void {
+  if (props.conv !== conv) return;
+  const el = editorEl.value;
+  if (!el) return;
+  const chip = findChipById(el, spanId);
+  if (!chip) return;
+  const offset = removeChipFromDom(chip, true);
+  setEditorSelection(el, Math.min(offset, serializeEditorDom(el).text.length));
+  syncFromDom({ pushUndo: false, detectMention: false });
+}
+
+function insertTextAtSelection(
+  text: string,
+  detectMention: boolean,
+  selection?: { start: number; end: number },
+): void {
+  const el = editorEl.value;
+  if (!el || !text) return;
+  const serialized = serializeEditorDom(el);
+  const range = selection ?? getEditorSelection(el) ?? {
+    start: serialized.text.length,
+    end: serialized.text.length,
+  };
+  pushUndoCurrent();
+  insertPlainText(el, text, range);
+  syncFromDom({ pushUndo: false, detectMention });
 }
 
 function selectMention(item: AiWorkspaceAttachmentFile): void {
-  const el = textareaEl.value;
+  const el = editorEl.value;
   const root = mention.root;
-  const token: MentionToken = { start: mention.start, caret: mention.caret, query: mention.query };
+  const token = { start: mention.start, caret: mention.caret, query: mention.query };
   const currentRoot = workspaceRootForTab(props.conv.tabId);
   if (!el || !root || currentRoot !== root) {
     closeMention();
     return;
   }
-  // 列表可能在状态更新前被快速重复点击，选择入口仍需再次阻止同一路径插入。
   if (mentionedPaths.value.has(item.path)) {
     closeMention();
-    focusTextarea();
+    focusEditor();
     return;
   }
   closeMention();
@@ -355,7 +617,7 @@ function selectMention(item: AiWorkspaceAttachmentFile): void {
       ? validateWorkspaceImage(props.conv.tabId, item.size)
       : validateWorkspaceAttachment(props.conv.tabId, { path: item.path, kind: item.kind, size: item.size });
   if (!allowed) {
-    focusTextarea();
+    focusEditor();
     return;
   }
   const fileName = splitMentionPath(item.path).name;
@@ -365,17 +627,13 @@ function selectMention(item: AiWorkspaceAttachmentFile): void {
     item.kind === "image"
       ? { kind: "image", id: imageId!, path: item.path }
       : { kind: "file", name: item.path };
-  const insertion = insertMentionReference(el.value, token, fileName);
-  pendingEdit = { start: token.start, end: token.caret };
-  el.value = insertion.value;
-  el.setSelectionRange(insertion.caret, insertion.caret);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  const span: MentionSpan = { id: spanId, start: token.start, end: token.start + 1 + fileName.length, target };
-  props.conv.mentionSpans = normalizeMentionSpans(el.value, [...(props.conv.mentionSpans ?? []), span]);
-  focusTextarea();
+  pushUndoCurrent();
+  insertChipAtOffsets(el, token.start, token.caret, `@${fileName}`, spanId, target, true);
+  syncFromDom({ pushUndo: false, detectMention: false });
+  focusEditor();
   const startedConv = props.conv;
   const isCancelled = () =>
-    props.conv !== startedConv || !(props.conv.mentionSpans ?? []).some((item) => item.id === spanId);
+    props.conv !== startedConv || !(props.conv.mentionSpans ?? []).some((span) => span.id === spanId);
   const handleOutcome = (outcome: { ok: boolean; cancelled?: boolean }) => {
     if (!outcome.ok && !outcome.cancelled) rollbackMentionSpan(startedConv, spanId);
   };
@@ -400,52 +658,22 @@ function selectMention(item: AiWorkspaceAttachmentFile): void {
   }
 }
 
-watch(
-  workspaceRoot,
-  (root, previous) => {
-    if (root !== previous) {
-      closeMention();
-      void refreshDesignSpec(props.conv.tabId);
-    }
-  },
-  { immediate: true },
-);
-
-function resizeTextarea(): void {
-  const el = textareaEl.value;
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  inputScrollTop.value = el.scrollTop;
-}
-
-function focus(): void {
-  void nextTick(() => textareaEl.value?.focus());
-}
-
-defineExpose({ focus });
-
-onMounted(() => resizeTextarea());
-
-onBeforeUnmount(() => {
-  dragOver.value = false;
-  closeMention();
-});
-
-watch(
-  () => props.conv.draft,
-  (value) => {
-    resizeTextarea();
-    if (composing || value === lastDraftValue) return;
-    // 非组件内部输入（如示例覆盖 / 新建会话清空草稿）按整段替换处理，旧 token 全部丢弃并移除附件。
-    applySpanUpdate(lastDraftValue, value, { start: 0, end: lastDraftValue.length });
-    lastDraftValue = value;
-  },
-  { flush: "post" },
-);
-
-function onKeydown(event: KeyboardEvent): void {
+function onEditorKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
+  if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+    const key = event.key.toLowerCase();
+    if (key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redoEditor();
+      else undoEditor();
+      return;
+    }
+    if (key === "y") {
+      event.preventDefault();
+      redoEditor();
+      return;
+    }
+  }
   if (mention.open) {
     const items = mentionFiltered.value;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -472,6 +700,20 @@ function onKeydown(event: KeyboardEvent): void {
       return;
     }
   }
+  const el = editorEl.value;
+  if (!el) return;
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    emit("send");
+    return;
+  }
+  if (event.key === "Enter" && event.shiftKey) {
+    event.preventDefault();
+    pushUndoCurrent();
+    insertPlainText(el, "\n");
+    syncFromDom({ pushUndo: false, detectMention: false });
+    return;
+  }
   if (
     !mention.open &&
     !event.shiftKey &&
@@ -480,59 +722,44 @@ function onKeydown(event: KeyboardEvent): void {
     !event.metaKey &&
     (event.key === "ArrowLeft" || event.key === "ArrowRight")
   ) {
-    const el = textareaEl.value;
-    if (el && el.selectionStart === el.selectionEnd) {
+    const selection = getEditorSelection(el);
+    if (selection && selection.start === selection.end) {
+      const serialized = serializeEditorDom(el);
       const target = mentionArrowTarget(
-        el.value,
-        props.conv.mentionSpans ?? [],
-        el.selectionStart ?? 0,
+        serialized.text,
+        serialized.spans,
+        selection.start,
         event.key === "ArrowLeft" ? -1 : 1,
       );
       if (target !== null) {
         event.preventDefault();
-        el.setSelectionRange(target, target);
+        setEditorSelection(el, target);
         return;
       }
     }
   }
   if (!mention.open && (event.key === "Backspace" || event.key === "Delete")) {
-    const el = textareaEl.value;
-    if (el && el.selectionStart === el.selectionEnd) {
+    const selection = getEditorSelection(el);
+    if (selection && selection.start === selection.end) {
+      const serialized = serializeEditorDom(el);
       const range = mentionDeleteRange(
-        el.value,
-        props.conv.mentionSpans ?? [],
-        el.selectionStart ?? 0,
+        serialized.text,
+        serialized.spans,
+        selection.start,
         event.key,
       );
       if (range) {
         event.preventDefault();
-        pendingEdit = { start: range.start, end: range.end };
-        el.value = el.value.slice(0, range.start) + el.value.slice(range.end);
-        el.setSelectionRange(range.caret, range.caret);
-        el.dispatchEvent(new Event("input", { bubbles: true }));
+        pushUndoCurrent();
+        setEditorSelection(el, range.start, range.end);
+        const domSelection = el.ownerDocument.defaultView?.getSelection();
+        domSelection?.getRangeAt(0)?.deleteContents();
+        setEditorSelection(el, range.caret);
+        syncFromDom({ pushUndo: false, detectMention: false });
         return;
       }
     }
   }
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    emit("send");
-  }
-}
-
-function onDraftInput(event: Event): void {
-  const el = event.target as HTMLTextAreaElement;
-  const next = el.value;
-  if (!composing) {
-    const edit = pendingEdit ?? { start: 0, end: lastDraftValue.length };
-    pendingEdit = null;
-    applySpanUpdate(lastDraftValue, next, edit);
-  }
-  emit("draft-input", next);
-  resizeTextarea();
-  if (composing) return;
-  handleMentionTextChange(next, el.selectionStart ?? next.length);
-  lastDraftValue = next;
 }
 
 function pickFiles(): void {
@@ -551,15 +778,188 @@ function addFiles(files: File[]): void {
   const grouped = classifyAgentInputFiles(files);
   if (grouped.images.length > 0) void addAgentImageFiles(props.conv.tabId, grouped.images);
   const attachments = [...grouped.textFiles, ...grouped.documentFiles];
-  if (attachments.length > 0) void attachAgentFiles(props.conv.tabId, attachments);
+  if (attachments.length > 0) {
+    const el = editorEl.value;
+    if (el && !getEditorSelection(el)) {
+      const end = serializeEditorDom(el).text.length;
+      setEditorSelection(el, end);
+    }
+    void attachAgentFiles(props.conv.tabId, attachments, {
+      onPlaceholder: (file) => insertFileChipForPlaceholder(file),
+      onFailed: (id) => removeChipForFailedAttachment(id),
+    });
+  }
   if (grouped.legacyOffice.length > 0) showToast(t("ai.input.legacyOfficeUnsupported"), "error");
   if (grouped.unsupported.length > 0) showToast(t("ai.input.fileUnsupported"), "error");
+}
+
+function buildClipboardPayload(el: HTMLElement): ChipClipboardPayload | null {
+  const fragment = serializeSelectedFragment(el);
+  if (!fragment || fragment.text.length === 0) return null;
+  const spans = normalizeMentionSpans(fragment.text, fragment.spans);
+  const segments: ChipClipboardPayload["segments"] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor) segments.push({ kind: "text", text: fragment.text.slice(cursor, span.start) });
+    const label = fragment.text.slice(span.start, span.end);
+    const chip: ChipClipboardSegment = { kind: "chip", label, target: span.target };
+    if (span.target.kind === "file") {
+      const file = attachmentForTarget(span.target);
+      if (file && "status" in file && file.status === "ready") chip.file = { ...file };
+    } else {
+      const image = props.conv.attachments.find((item) => item.id === span.target.id);
+      if (image) chip.image = { ...image };
+    }
+    segments.push(chip);
+    cursor = span.end;
+  }
+  if (cursor < fragment.text.length) segments.push({ kind: "text", text: fragment.text.slice(cursor) });
+  const last = segments.at(-1);
+  if (last?.kind === "chip") segments.push({ kind: "text", text: " " });
+  return { version: 1, sessionId: props.conv.sessionId, segments };
+}
+
+function payloadPlainText(payload: ChipClipboardPayload): string {
+  return payload.segments
+    .map((segment) => (segment.kind === "text" ? segment.text : segment.label))
+    .join("");
+}
+
+function rememberCopiedPayload(payload: ChipClipboardPayload): string {
+  const plain = payloadPlainText(payload);
+  // 完整附件快照只留在渲染层内存，系统剪贴板只写纯文本；同会话 + 文本未变才恢复
+  rememberAgentClipboardSnapshot(props.conv.sessionId, payload, plain);
+  return plain;
+}
+
+function onCopy(event: ClipboardEvent): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const selection = el.ownerDocument.defaultView?.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!el.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== el) return;
+  const payload = buildClipboardPayload(el);
+  if (!payload) return;
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const plain = rememberCopiedPayload(payload);
+  event.preventDefault();
+  clipboard.setData("text/plain", plain);
+}
+
+function onCut(event: ClipboardEvent): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const selection = el.ownerDocument.defaultView?.getSelection();
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!el.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== el) return;
+  const payload = buildClipboardPayload(el);
+  if (!payload) return;
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const plain = rememberCopiedPayload(payload);
+  event.preventDefault();
+  clipboard.setData("text/plain", plain);
+  const offsets = getEditorSelection(el);
+  pushUndoCurrent();
+  range.deleteContents();
+  if (offsets) setEditorSelection(el, Math.min(offsets.start, serializeEditorDom(el).text.length));
+  syncFromDom({ pushUndo: false, detectMention: false });
+}
+
+function validTarget(target: unknown): target is MentionSpanTarget {
+  if (!target || typeof target !== "object") return false;
+  const candidate = target as { kind?: unknown; name?: unknown; id?: unknown; path?: unknown };
+  if (candidate.kind === "file") return typeof candidate.name === "string";
+  if (candidate.kind === "image") return typeof candidate.id === "string" && typeof candidate.path === "string";
+  return false;
+}
+
+function insertClipboardPayload(payload: ChipClipboardPayload): void {
+  const el = editorEl.value;
+  if (!el) return;
+  const resolved: Array<{ kind: "text"; text: string } | { kind: "chip"; label: string; target: MentionSpanTarget }> = [];
+  for (const segment of payload.segments) {
+    if (segment.kind === "text") {
+      if (typeof segment.text === "string" && segment.text.length > 0) {
+        resolved.push({ kind: "text", text: segment.text });
+      }
+      continue;
+    }
+    if (!validTarget(segment.target) || typeof segment.label !== "string") {
+      resolved.push({ kind: "text", text: typeof segment.label === "string" ? segment.label : "" });
+      continue;
+    }
+    const target = segment.target;
+    let restored = false;
+    if (target.kind === "file") {
+      const snapshot =
+        segment.file && typeof segment.file.content === "string"
+          ? segment.file
+          : (() => {
+              const existing = filesForTab(props.conv.tabId).find(
+                (file) => file.name === target.name && !file.injected && !file.queuedFor,
+              );
+              return existing ? { ...existing } : null;
+            })();
+      if (snapshot) restored = restoreCopiedFileAttachment(props.conv.tabId, snapshot) !== null;
+      else {
+        restored = filesForTab(props.conv.tabId).some(
+          (file) => file.name === target.name && !file.injected && !file.queuedFor,
+        );
+      }
+    } else {
+      if (segment.image) restored = restoreCopiedAgentImage(props.conv.tabId, segment.image);
+      else restored = props.conv.attachments.some((image) => image.id === target.id);
+    }
+    if (restored) {
+      resolved.push({ kind: "chip", label: segment.label, target });
+    } else {
+      resolved.push({ kind: "text", text: segment.label });
+    }
+  }
+  if (resolved.length === 0) return;
+  const serialized = serializeEditorDom(el);
+  const selection = getEditorSelection(el) ?? {
+    start: serialized.text.length,
+    end: serialized.text.length,
+  };
+  pushUndoCurrent();
+  let rangeStart = selection.start;
+  let rangeEnd = selection.end;
+  for (const segment of resolved) {
+    if (segment.kind === "text") {
+      if (!segment.text) continue;
+      rangeStart = insertPlainText(el, segment.text, { start: rangeStart, end: rangeEnd });
+      rangeEnd = rangeStart;
+    } else {
+      const spanId = newMentionSpanId();
+      rangeStart = insertChipAtOffsets(el, rangeStart, rangeEnd, segment.label, spanId, segment.target, false);
+      rangeEnd = rangeStart;
+    }
+  }
+  syncFromDom({ pushUndo: false, detectMention: false });
+  syncChipStates();
 }
 
 function onPaste(event: ClipboardEvent): void {
   const target = event.target as HTMLElement | null;
   if (target?.closest(".model-search")) return;
+  const el = editorEl.value;
+  const inEditor =
+    !!el && (target === el || (target instanceof Node && el.contains(target)) || el.ownerDocument.activeElement === el);
   const clipboard = event.clipboardData;
+  const clipboardText = clipboard?.getData("text/plain") ?? "";
+  if (inEditor && clipboard) {
+    const payload = matchAgentClipboardSnapshot(props.conv.sessionId, clipboardText);
+    if (payload) {
+      event.preventDefault();
+      insertClipboardPayload(payload);
+      return;
+    }
+  }
   const imageFiles = Array.from(clipboard?.items ?? [])
     .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
     .map((item) => item.getAsFile())
@@ -567,22 +967,20 @@ function onPaste(event: ClipboardEvent): void {
   for (const file of Array.from(clipboard?.files ?? [])) {
     if (isAcceptedAgentImage(file) && !imageFiles.includes(file)) imageFiles.push(file);
   }
-  const text = clipboard?.getData("text/plain") ?? "";
+  const text = clipboardText;
   const kind = classifyAgentPaste({
     types: Array.from(clipboard?.types ?? []),
     imageFiles,
     fileCount: clipboard?.files?.length ?? 0,
     text,
   });
-  // 纯文本 / HTML：交给 textarea 原生粘贴，不劫持
-  if (kind.kind === "text") return;
-  const selection =
-    target instanceof HTMLTextAreaElement
-      ? {
-          start: target.selectionStart ?? target.value.length,
-          end: target.selectionEnd ?? target.value.length,
-        }
-      : null;
+  if (kind.kind === "text") {
+    if (!inEditor || !el) return;
+    event.preventDefault();
+    insertTextAtSelection(text, true);
+    return;
+  }
+  const savedSelection = inEditor && el ? getEditorSelection(el) : null;
   event.preventDefault();
   if (kind.kind === "images") {
     addFiles(kind.files);
@@ -602,19 +1000,16 @@ function onPaste(event: ClipboardEvent): void {
         return;
       }
     }
-    // 文件格式未读出图片时，纯文本兜底插回光标处
-    if (text && target instanceof HTMLTextAreaElement && selection) {
-      pendingEdit = { start: selection.start, end: selection.end };
-      target.setRangeText(text, selection.start, selection.end, "end");
-      target.dispatchEvent(new Event("input", { bubbles: true }));
+    if (text && inEditor && el) {
+      insertTextAtSelection(text, true, savedSelection ?? undefined);
     }
   })();
 }
 
 function onDragOver(event: DragEvent): void {
-  if (!event.dataTransfer?.types.includes("Files")) return;
+  // 接管输入区内的所有拖放：文件显示高亮，文本只按纯文本落进编辑器，杜绝浏览器默认的富文本/HTML 插入
   event.preventDefault();
-  dragOver.value = true;
+  dragOver.value = event.dataTransfer?.types.includes("Files") === true;
 }
 
 function onDragLeave(event: DragEvent): void {
@@ -622,12 +1017,24 @@ function onDragLeave(event: DragEvent): void {
 }
 
 function onDrop(event: DragEvent): void {
-  dragOver.value = false;
-  const files = Array.from(event.dataTransfer?.files ?? []);
-  if (files.length === 0) return;
   event.preventDefault();
   event.stopPropagation();
-  addFiles(files);
+  dragOver.value = false;
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length > 0) {
+    addFiles(files);
+    return;
+  }
+  const text = event.dataTransfer?.getData("text/plain") ?? "";
+  if (!text) return;
+  const el = editorEl.value;
+  if (!el) return;
+  const serialized = serializeEditorDom(el);
+  const selection = getEditorSelection(el) ?? {
+    start: serialized.text.length,
+    end: serialized.text.length,
+  };
+  insertTextAtSelection(text, false, selection);
 }
 
 function onSelectModel(key: string): void {
@@ -635,17 +1042,30 @@ function onSelectModel(key: string): void {
 }
 
 function onRemoveAttachment(id: string): void {
-  const target = (props.conv.mentionSpans ?? []).find(
-    (span) => span.target.kind === "image" && span.target.id === id,
-  )?.target;
-  if (target) removeTokensByTarget(target);
+  const el = editorEl.value;
+  const chips = el
+    ? Array.from(el.querySelectorAll<HTMLElement>(".mention-chip")).filter((chip) => {
+        const target = chipTarget(chip);
+        return target?.kind === "image" && target.id === id;
+      })
+    : [];
+  if (chips.length > 0) {
+    pushUndoCurrent();
+    let firstOffset: number | null = null;
+    for (const chip of chips) {
+      const offset = removeChipFromDom(chip, true);
+      if (firstOffset === null) firstOffset = offset;
+    }
+    if (el && firstOffset !== null) {
+      setEditorSelection(el, Math.min(firstOffset, serializeEditorDom(el).text.length));
+    }
+    syncFromDom({ pushUndo: false, detectMention: false });
+  }
   emit("remove-attachment", id);
 }
 
-function onRemoveTextFile(id: string): void {
-  const file = filesForTab(props.conv.tabId).find((item) => item.id === id);
-  if (file) removeTokensByTarget({ kind: "file", name: file.name });
-  removeAgentFile(props.conv.tabId, id);
+function dismissNodeContext(): void {
+  props.conv.nodeContextDismissed = true;
 }
 
 function onRemoveQueue(id: string): void {
@@ -664,10 +1084,88 @@ function onSend(): void {
   }
   emit("send");
 }
+
+function renderEditorFromConv(): void {
+  const el = editorEl.value;
+  if (el) {
+    renderEditorDom(el, props.conv.draft, props.conv.mentionSpans ?? []);
+    props.conv.mentionSpans = normalizeMentionSpans(props.conv.draft, props.conv.mentionSpans ?? []);
+  }
+  lastDraftValue = props.conv.draft;
+  closeMention();
+  undoStack = [];
+  redoStack = [];
+  syncChipStates();
+  updateEditorEmptyClass();
+  currentSnapshot = captureSnapshot();
+}
+
+watch(
+  workspaceRoot,
+  (root, previous) => {
+    if (root !== previous) {
+      closeMention();
+      void refreshDesignSpec(props.conv.tabId);
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.conv.draft,
+  (value) => {
+    if (composing || value === lastDraftValue) return;
+    renderEditorFromConv();
+  },
+  { flush: "post" },
+);
+
+watch(
+  () => props.conv,
+  () => {
+    renderEditorFromConv();
+  },
+  { flush: "post" },
+);
+
+watch(
+  [() => filesForTab(props.conv.tabId), () => props.conv.attachments],
+  () => {
+    syncChipStates();
+    refreshSnapshotsAfterAttachmentChange();
+  },
+  { deep: true, flush: "post" },
+);
+
+let unregisterPasteHandler: (() => void) | null = null;
+
+function registerPasteBridge(): void {
+  const el = editorEl.value;
+  if (!el) return;
+  unregisterPasteHandler?.();
+  unregisterPasteHandler = registerAgentEditorPasteHandler(el, {
+    sessionId: () => props.conv.sessionId,
+    pastePayload: (payload) => insertClipboardPayload(payload),
+    pasteText: (text) => insertTextAtSelection(text, true),
+  });
+}
+
+onMounted(() => {
+  renderEditorFromConv();
+  updateEditorEmptyClass();
+  registerPasteBridge();
+});
+
+onBeforeUnmount(() => {
+  dragOver.value = false;
+  closeMention();
+  unregisterPasteHandler?.();
+  unregisterPasteHandler = null;
+});
 </script>
 
 <template>
-  <footer class="composer" @paste="onPaste">
+  <footer class="composer" @copy="onCopy" @cut="onCut" @paste="onPaste">
     <AgentQueue
       v-if="conv.queue.length > 0"
       :queue="conv.queue"
@@ -689,7 +1187,7 @@ function onSend(): void {
         </div>
       </div>
 
-      <div v-if="designSpec || attachedTextFiles.length > 0" class="file-context">
+      <div v-if="designSpec || nodeContext" class="file-context">
         <span
           v-if="designSpec"
           class="design-status"
@@ -703,20 +1201,14 @@ function onSend(): void {
           {{ t("ai.input.designLoaded") }}<template v-if="designSpec.truncated">{{ t("ai.input.designTruncated") }}</template>
         </span>
         <span
-          v-for="file in attachedTextFiles"
-          :key="file.id"
-          class="file-chip"
-          :class="{ parsing: file.status === 'parsing' }"
-          :title="file.name"
+          v-if="nodeContext"
+          class="node-chip"
+          :title="`${nodeContext.type} · ${nodeContext.id}`"
         >
-          <span class="file-chip-kind">{{ file.kind.toUpperCase() }}</span>
-          <span class="file-chip-name">{{ file.name }}</span>
-          <span v-if="file.status === 'parsing'" class="file-chip-meta">{{ t("ai.input.fileParsing") }}</span>
-          <template v-else>
-            <span v-if="file.pages" class="file-chip-meta">{{ t("ai.input.attachmentPages", { pages: file.pages }) }}</span>
-            <span v-if="file.truncated" class="file-chip-meta">{{ t("ai.input.attachmentTruncated") }}</span>
-          </template>
-          <button type="button" :aria-label="t('ai.input.remove')" @click="onRemoveTextFile(file.id)">✕</button>
+          <span class="node-chip-kind">{{ nodeContext.type }}</span>
+          <span class="node-chip-name">{{ nodeContext.name }}</span>
+          <span class="node-chip-id">{{ nodeContext.id }}</span>
+          <button type="button" :aria-label="t('ai.input.remove')" @mousedown.prevent @click="dismissNodeContext">✕</button>
         </span>
       </div>
 
@@ -751,33 +1243,22 @@ function onSend(): void {
       </div>
 
       <div class="input-wrap">
-        <div class="input-mirror" aria-hidden="true">
-          <div class="input-mirror-content" :style="{ transform: `translateY(-${inputScrollTop}px)` }">
-            <template v-for="(segment, index) in draftSegments" :key="index">
-              <mark
-                v-if="segment.mention"
-                class="input-mention"
-                :class="{ 'tight-left': segment.tightLeft, 'tight-right': segment.tightRight }"
-                >{{ segment.text }}</mark
-              >
-              <template v-else>{{ segment.text }}</template>
-            </template>
-          </div>
-        </div>
-        <textarea
-          ref="textareaEl"
-          :value="conv.draft"
-          class="input"
-          rows="1"
-          :placeholder="placeholder"
-          @beforeinput="onBeforeInput"
-          @input="onDraftInput"
-          @keydown="onKeydown"
-          @keyup="onMentionCaretMaybeMoved"
-          @click="onMentionCaretMaybeMoved"
-          @select="normalizeSelectionNow"
-          @dblclick="onInputDoubleClick"
-          @scroll="onInputScroll"
+        <div
+          ref="editorEl"
+          class="input input-editor"
+          contenteditable="true"
+          role="textbox"
+          aria-multiline="true"
+          :aria-label="placeholder"
+          :data-placeholder="placeholder"
+          spellcheck="false"
+          autocapitalize="off"
+          @input="onEditorInput"
+          @keydown="onEditorKeydown"
+          @keyup="normalizeEditorSelectionNow"
+          @click="onEditorClick"
+          @mouseup="normalizeEditorSelectionNow"
+          @dblclick="onEditorDoubleClick"
           @blur="closeMention"
           @compositionstart="onCompositionStart"
           @compositionend="onCompositionEnd"

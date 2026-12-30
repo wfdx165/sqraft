@@ -323,6 +323,7 @@ export const enUS: Record<keyof typeof zhCN, string> = {
   "welcome.recent": "Recent",
   "welcome.recentEmpty": "Files you open will show up here",
   "welcome.recentMissing": "File moved or deleted",
+  "welcome.recentRemove": "Remove from recent",
   "welcome.recentClear": "Clear",
   "welcome.recentClearConfirm": "Clear all?",
   "welcome.prompts.idle": "What you can ask once connected",

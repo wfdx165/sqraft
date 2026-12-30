@@ -353,7 +353,7 @@ const rawTools: ToolDefinition[] = [
   {
     name: "get_selection",
     description:
-      "读取画布当前选区（用户正在选中的节点），返回活动页 id 与每个选中节点的摘要：id / name / type / parentId / 世界坐标 x,y / width / height / locked / visible，实例还带 componentId、实例子孙带 mainId。想对「用户选的东西」动手时先调它，再把 nodeId 显式传给 update_node / arrange_nodes 等工具。选区为空时给空数组与 hint。只读。",
+      "读取画布当前选区（用户正在选中的节点），返回活动页 id 与每个选中节点的摘要：id / name / type / parentId / 世界坐标 x,y / width / height / locked / visible，实例还带 componentId、实例子孙带 mainId。仅在消息没有提供选中节点 id 时需要确认选区；内置 Agent 的 <selected_node_context> 已给出 node_id 时直接使用该 id，不要重复调用。选区为空时给空数组与 hint。只读。",
     readonly: true,
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
@@ -792,7 +792,7 @@ const rawTools: ToolDefinition[] = [
   {
     name: "update_node",
     description:
-      "更新节点属性（含改名）。颜色可引用 fillToken / strokeToken，也可给 fill / stroke 字面量（Token 优先）。数值属性可引用 fontSizeToken / lineHeightToken / letterSpacingToken / paragraphSpacingToken / strokeWidthToken / cornerRadiusTokens / layout.gapToken / layout.crossGapToken / layout.paddingTokens；cornerRadiusTokens / paddingTokens 传 null 可解绑单个角/边。只传字面量（如 fontSize / gap / padding）会自动解绑对应 Token。polygon 可用 sides 改边数（3–12）。path 的锚点读写统一用 contours + fillRule（整体替换；坐标与 points 相同，都是父容器坐标）；points / closed 只对单轮廓路径生效，多轮廓路径上会拒绝。只改 width/height 时锚点会按比例缩放。图片节点可用 crop 改可见区域（原图像素坐标）、用 mask 标记为蒙版（遮罩同父级上方相邻兄弟）。给 frame/component 传 layout 可开启或调整自动布局；布局容器里子项的 x/y 由布局决定，需要自由位置时给该子项 layoutAbsolute:true。",
+      "更新节点属性（含改名）。只传需要修改的字段，省略的字段保持不变；不要为了改一个属性先读取整份节点再整体回写。颜色可引用 fillToken / strokeToken，也可给 fill / stroke 字面量（Token 优先）。数值属性可引用 fontSizeToken / lineHeightToken / letterSpacingToken / paragraphSpacingToken / strokeWidthToken / cornerRadiusTokens / layout.gapToken / layout.crossGapToken / layout.paddingTokens；cornerRadiusTokens / paddingTokens 传 null 可解绑单个角/边。只传字面量（如 fontSize / gap / padding）会自动解绑对应 Token。polygon 可用 sides 改边数（3–12）。path 的锚点读写统一用 contours + fillRule（整体替换；坐标与 points 相同，都是父容器坐标）；points / closed 只对单轮廓路径生效，多轮廓路径上会拒绝。只改 width/height 时锚点会按比例缩放。图片节点可用 crop 改可见区域（原图像素坐标）、用 mask 标记为蒙版（遮罩同父级上方相邻兄弟）。给 frame/component 传 layout 可开启或调整自动布局；布局容器里子项的 x/y 由布局决定，需要自由位置时给该子项 layoutAbsolute:true。",
     input_schema: {
       type: "object",
       properties: {
@@ -1076,7 +1076,7 @@ const rawTools: ToolDefinition[] = [
   {
     name: "screenshot",
     description:
-      "截取当前画布视口为 PNG（data URL），用于自检生成结果。只包含设计稿本身（不含网格、选中框、参考线）。可用 region 只截文档坐标下的某个范围，例如某个画板。看不出图片的客户端用 format=\"text\"：返回区域内节点的几何、解析后的填充/描边颜色、文字与同一套诊断（最多 200 个节点），region 省略时取当前页页面框。",
+      "截取当前画布视口为 PNG（data URL），只包含设计稿本身（不含网格、选中框、参考线）。只在用户要求查看效果，或复杂布局/图片渲染确需视觉确认时调用一次；简单属性修改后不要为了自检再截图。可用 region 只截文档坐标下的某个范围，例如某个画板。看不出图片的客户端用 format=\"text\"：返回区域内节点的几何、解析后的填充/描边颜色、文字与同一套诊断（最多 200 个节点），region 省略时取当前页页面框。",
     readonly: true,
     input_schema: {
       type: "object",
@@ -1150,7 +1150,7 @@ const rawTools: ToolDefinition[] = [
   {
     name: "app_state",
     description:
-      "当前工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部打开的标签与上限。每个文档类工具都必须带 tabId（取这里的 active.tabId）：与活动标签不一致的调用直接报错，agent 不能切换或关闭标签。活动标签是 Home 时，文档类工具会报错。",
+      "当前工作台状态：活动标签（名称 / 绝对路径 / 脏标记 / 外部改动 / 活动页 / 选区摘要）、全部打开的标签与上限。每个文档类工具都必须带 tabId；获取当前活动标签 id 优先用 system prompt 中的 Active tab id，已提供时不必为了 tabId 调用本工具。tabId 必须等于当前活动标签：不一致时调用直接报错，agent 不能切换或关闭标签。活动标签是 Home 时，文档类工具会报错。",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];
@@ -1177,7 +1177,7 @@ const TAB_FREE_TOOLS = new Set([
 const TAB_ID_SCHEMA = {
   type: "string",
   description:
-    "目标标签 id，取 app_state 的 active.tabId。必须等于当前活动标签：不一致时调用直接报错，工具不会替你切换标签。",
+    "目标标签 id；system prompt 已给出 Active tab id 时直接使用，不必为此额外调用 app_state。必须等于当前活动标签：不一致时调用直接报错，工具不会替你切换标签。",
 };
 
 /**
