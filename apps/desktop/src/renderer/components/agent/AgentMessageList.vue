@@ -62,6 +62,13 @@ function toggleStep(step: AgentToolStep): void {
 
     <div v-else-if="turn.role === 'user'" class="msg user">
       <div v-if="turn.text" class="bubble">{{ turn.text }}</div>
+      <div v-if="turn.node" class="user-node">
+        <span class="user-node-tag" :title="`${turn.node.type} · ${turn.node.id}`">
+          <span class="file-chip-kind">{{ turn.node.type }}</span>
+          <span>{{ turn.node.name }}</span>
+          <span class="user-node-id">{{ turn.node.id }}</span>
+        </span>
+      </div>
       <div v-if="turn.files && turn.files.length > 0" class="user-files">
         <span v-for="file in turn.files" :key="file.name" class="user-file" :title="file.name">
           <span class="file-chip-kind">{{ file.kind.toUpperCase() }}</span>

@@ -147,6 +147,26 @@ export interface MenuState {
   locked: boolean;
 }
 
+/** 渲染层菜单（Windows 左上角按钮）可执行的动作。 */
+export type AppMenuAction =
+  | { kind: "command"; id: CommandId }
+  | { kind: "openRecent"; path: string }
+  | { kind: "minimize" }
+  | { kind: "closeWindow" }
+  | { kind: "toggleFullscreen" }
+  | { kind: "quit" }
+  | { kind: "devTools" };
+
+/** 主进程构建、渲染层自绘菜单使用的可序列化菜单项。 */
+export interface AppMenuItem {
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  separator?: boolean;
+  children?: AppMenuItem[];
+  action?: AppMenuAction;
+}
+
 /** 账号相位：正常 / 宽限 / 只读 / 锁定。 */
 export type AccountPhase = "ok" | "grace" | "readOnly" | "locked";
 /** 账号本身的状态（服务端 `account.state`）。 */
@@ -693,6 +713,42 @@ export interface AiWorkspaceWriteResult {
   mtimeMs?: number;
 }
 
+export interface AiWorkspaceAttachmentFile {
+  /** 工作区相对路径，分隔符统一为 `/` */
+  path: string;
+  kind: import("./ai-files").AiAttachmentEntryKind;
+  size: number;
+}
+
+export interface AiWorkspaceAttachmentListResult {
+  ok: boolean;
+  error?: string;
+  files: AiWorkspaceAttachmentFile[];
+  /** 超过数量上限或扫描预算被截断（仍可能还有未列出的文件） */
+  truncated?: boolean;
+}
+
+export interface AiWorkspaceAttachmentReadInput {
+  root: string;
+  path: string;
+}
+
+export interface AiWorkspaceAttachmentReadResult {
+  ok: boolean;
+  error?: string;
+  code?: import("./ai-files").AiAttachmentErrorCode;
+  kind?: import("./ai-files").AiAttachmentEntryKind;
+  /** 规范化后的工作区相对路径 */
+  path?: string;
+  /** 文本原文或文档提取文本 */
+  content?: string;
+  pages?: number;
+  truncated?: boolean;
+  size?: number;
+  /** 仅图片：原始字节（主进程限制 20MB） */
+  bytes?: Uint8Array;
+}
+
 export interface AiExtractAttachmentInput {
   name: string;
   bytes: Uint8Array;
@@ -788,6 +844,8 @@ export interface SqraftApi {
     list(): Promise<RecentEntry[]>;
     /** 打开文件后补一张封面（旧版保存的文件没有封面）；失败不影响打开 */
     putThumbnail(request: RecentThumbnailRequest): Promise<void>;
+    /** 移除单条最近记录（只删列表记录与封面缓存，不删除磁盘文件） */
+    remove(path: string): Promise<void>;
     /** 清空最近列表与封面缓存（文件本身不动） */
     clear(): Promise<void>;
   };
@@ -837,6 +895,10 @@ export interface SqraftApi {
     readWorkspaceFile(input: AiWorkspaceReadInput): Promise<AiWorkspaceReadResult>;
     /** 列出当前工作区内的文本文件（忽略隐藏目录与 node_modules） */
     listWorkspaceFiles(root: string): Promise<AiWorkspaceListResult>;
+    /** 列出当前工作区内可被 @ 引用的附件文件（图片 / 文本 / PDF / DOCX / PPTX；6 层 / 500 个上限） */
+    listWorkspaceAttachments(root: string): Promise<AiWorkspaceAttachmentListResult>;
+    /** 读取一个工作区附件：文本返回原文，文档在主进程解析为文本，图片返回原始字节 */
+    readWorkspaceAttachment(input: AiWorkspaceAttachmentReadInput): Promise<AiWorkspaceAttachmentReadResult>;
     /** 仅允许写工作区根目录下的 design.md（原子写） */
     writeDesignSpec(root: string, content: string): Promise<AiWorkspaceWriteResult>;
     /** 解析附件二进制（PDF / DOCX / PPTX）为文本，只在内存中处理 */
@@ -889,6 +951,10 @@ export interface SqraftApi {
     setBindings(bindings: Record<string, string>): void;
     /** 文档是否打开、是否在演示：主进程据此置灰菜单项 */
     setState(state: MenuState): void;
+    /** 取当前完整菜单模型（Windows 左上角自绘菜单用；每次打开都取最新状态） */
+    model(): Promise<AppMenuItem[]>;
+    /** 执行菜单动作 */
+    invoke(action: AppMenuAction): Promise<void>;
   };
   prefs: {
     /** 用户保存的渐变预设（上限由主进程夹取；不存名字，只存渐变值） */
@@ -1006,6 +1072,7 @@ export const CHANNELS = {
   appShowLicenses: "app:show-licenses",
   recentList: "recent:list",
   recentThumbnail: "recent:thumbnail",
+  recentRemove: "recent:remove",
   recentClear: "recent:clear",
   updateState: "update:state",
   updateCheck: "update:check",
@@ -1027,6 +1094,8 @@ export const CHANNELS = {
   aiFetchModels: "ai:fetch-models",
   aiReadWorkspaceFile: "ai:read-workspace-file",
   aiListWorkspaceFiles: "ai:list-workspace-files",
+  aiListWorkspaceAttachments: "ai:list-workspace-attachments",
+  aiReadWorkspaceAttachment: "ai:read-workspace-attachment",
   aiWriteDesignSpec: "ai:write-design-spec",
   aiExtractAttachment: "ai:extract-attachment",
   aiSetProviderEnabled: "ai:set-provider-enabled",
@@ -1052,6 +1121,8 @@ export const CHANNELS = {
   menuCommand: "menu:command",
   menuSetBindings: "menu:set-bindings",
   menuSetState: "menu:set-state",
+  menuModel: "menu:model",
+  menuInvoke: "menu:invoke",
   appRendererReady: "app:renderer-ready",
   appSetDirty: "app:set-dirty",
   appLog: "app:log",

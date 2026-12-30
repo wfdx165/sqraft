@@ -164,6 +164,7 @@ export async function clearRecentFiles(): Promise<void> {
 export async function forgetRecentFile(path: string): Promise<void> {
   recent = removeRecent(recent, path);
   setRecentFiles(recent);
+  if (process.platform === "darwin" && recent.length === 0) app.clearRecentDocuments();
   preferences = { ...preferences, recentFiles: recent };
   await savePreferences(preferencesFile(), preferences);
 }

@@ -3,13 +3,15 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  listWorkspaceAttachmentFiles,
   listWorkspaceTextFiles,
   prepareWorkspaceRoot,
+  readWorkspaceAttachmentRaw,
   readWorkspaceTextFile,
   resolveWorkspaceRelative,
   writeWorkspaceDesignFile,
 } from "./workspace-files";
-import { MAX_AI_FILE_BYTES } from "../../shared/ai-files";
+import { AI_MENTION_MAX_FILES, MAX_AI_FILE_BYTES } from "../../shared/ai-files";
 
 let base = "";
 let root = "";
@@ -41,6 +43,9 @@ beforeAll(async () => {
   await writeFile(join(root, ".hidden", "skip.md"), "skip");
   await mkdir(join(root, "sub"), { recursive: true });
   await writeFile(join(root, "sub", "nested.md"), "nested");
+  await writeFile(join(root, "old.doc"), "legacy");
+  await writeFile(join(root, "archive.zip"), "zip");
+  await writeFile(join(root, "doc.sqraft"), "sqraft");
 });
 
 afterAll(async () => {
@@ -149,5 +154,117 @@ describe("工作区文件访问", () => {
     expect(await prepareWorkspaceRoot(join(base, "nope"))).toBeNull();
     expect(await prepareWorkspaceRoot("relative/path")).toBeNull();
     expect(await prepareWorkspaceRoot(null)).toBeNull();
+  });
+});
+
+describe("工作区 @ 附件列表与读取", () => {
+  it("列出图片 / 文本 / 文档，按相对路径全局排序，跳过隐藏项、忽略目录、符号链接与非附件类型", async () => {
+    const realRoot = await prepareWorkspaceRoot(root);
+    const listed = await listWorkspaceAttachmentFiles(realRoot!);
+    expect(listed.ok).toBe(true);
+    const paths = listed.files.map((file) => file.path);
+    expect(paths).toEqual([
+      "big.md",
+      "binary.txt",
+      "design.md",
+      "image.png",
+      "invalid.txt",
+      "long.md",
+      "notes.txt",
+      "prd.md",
+      "sub/nested.md",
+    ]);
+    expect(paths).not.toContain("node_modules/skip.md");
+    expect(paths).not.toContain(".hidden/skip.md");
+    expect(paths).not.toContain("escape.md");
+    expect(paths).not.toContain("alias.txt");
+    expect(paths).not.toContain("old.doc");
+    expect(paths).not.toContain("archive.zip");
+    expect(paths).not.toContain("doc.sqraft");
+    expect(listed.truncated).toBe(false);
+    const byPath = new Map(listed.files.map((file) => [file.path, file]));
+    expect(byPath.get("image.png")).toMatchObject({ kind: "image", size: 15 });
+    expect(byPath.get("prd.md")).toMatchObject({ kind: "text" });
+    expect(byPath.get("sub/nested.md")).toMatchObject({ kind: "text" });
+  });
+
+  it("递归到第 6 层（@ 列表），list_files 仍保持 4 层", async () => {
+    const deepRoot = await mkdtemp(join(tmpdir(), "sqraft-workspace-deep-"));
+    try {
+      const deep = (levels: number) =>
+        join(deepRoot, ...Array.from({ length: levels }, (_, index) => `d${index + 1}`));
+      await mkdir(deep(7), { recursive: true });
+      await writeFile(join(deepRoot, "root.md"), "0");
+      await writeFile(join(deep(4), "four.md"), "4");
+      await writeFile(join(deep(6), "six.md"), "6");
+      await writeFile(join(deep(7), "seven.md"), "7");
+      const listed = await listWorkspaceAttachmentFiles(deepRoot);
+      const paths = listed.files.map((file) => file.path);
+      expect(paths).toContain("root.md");
+      expect(paths).toContain("d1/d2/d3/d4/four.md");
+      expect(paths).toContain("d1/d2/d3/d4/d5/d6/six.md");
+      expect(paths).not.toContain("d1/d2/d3/d4/d5/d6/d7/seven.md");
+      const textOnly = await listWorkspaceTextFiles(deepRoot);
+      expect(textOnly.files).toContain("d1/d2/d3/d4/four.md");
+      expect(textOnly.files).not.toContain("d1/d2/d3/d4/d5/d6/six.md");
+    } finally {
+      await rm(deepRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("先收集后全局按相对路径排序并截取前 500 个，超出时标记 truncated", async () => {
+    const manyRoot = await mkdtemp(join(tmpdir(), "sqraft-workspace-many-"));
+    try {
+      await mkdir(join(manyRoot, "a"), { recursive: true });
+      await writeFile(join(manyRoot, "a.md"), "a");
+      await writeFile(join(manyRoot, "a", "x.md"), "x");
+      await writeFile(join(manyRoot, "b.md"), "b");
+      const small = await listWorkspaceAttachmentFiles(manyRoot);
+      expect(small.files.map((file) => file.path)).toEqual(["a.md", "a/x.md", "b.md"]);
+      expect(small.truncated).toBe(false);
+
+      await Promise.all(
+        Array.from({ length: 510 }, (_, index) =>
+          writeFile(join(manyRoot, `f${String(index).padStart(3, "0")}.md`), "x"),
+        ),
+      );
+      const capped = await listWorkspaceAttachmentFiles(manyRoot);
+      expect(capped.files).toHaveLength(AI_MENTION_MAX_FILES);
+      expect(capped.truncated).toBe(true);
+      expect(capped.files.slice(0, 3).map((file) => file.path)).toEqual(["a.md", "a/x.md", "b.md"]);
+      expect(capped.files.map((file) => file.path)).not.toContain("f499.md");
+    } finally {
+      await rm(manyRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("读取文本 / 图片原始字节，拒绝符号链接、越界、目录与非白名单类型", async () => {
+    const realRoot = await prepareWorkspaceRoot(root);
+    const text = await readWorkspaceAttachmentRaw(realRoot!, "prd.md");
+    expect(text).toMatchObject({ ok: true, kind: "text", path: "prd.md", content: "line1\nline2\nline3\n" });
+    if (!text.ok) throw new Error("expected ok");
+    expect(text.size).toBe(18);
+
+    const image = await readWorkspaceAttachmentRaw(realRoot!, "image.png");
+    expect(image.ok).toBe(true);
+    if (!image.ok || image.kind !== "image") throw new Error("expected image");
+    expect(image.path).toBe("image.png");
+    expect(image.size).toBe(15);
+    expect(image.bytes.length).toBe(15);
+
+    const nested = await readWorkspaceAttachmentRaw(realRoot!, "sub/nested.md");
+    expect(nested).toMatchObject({ ok: true, kind: "text", content: "nested" });
+
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "../outside/secret.md")).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, join(root, "prd.md"))).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "escape.md")).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "alias.txt")).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "sub")).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "old.doc")).toMatchObject({ ok: false, code: "unsupported" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "doc.sqraft")).toMatchObject({ ok: false, code: "unsupported" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "binary.txt")).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "invalid.txt")).toMatchObject({ ok: false, code: "unreadable" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "big.md")).toMatchObject({ ok: false, code: "too_large" });
+    expect(await readWorkspaceAttachmentRaw(realRoot!, "missing.md")).toMatchObject({ ok: false, code: "unreadable" });
   });
 });

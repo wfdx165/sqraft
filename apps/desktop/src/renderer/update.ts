@@ -96,7 +96,7 @@ export function restartToUpdate(): void {
   void window.sqraft.update.restart();
 }
 
-/** Windows：打开下载页手动更新（本版没有静默安装） */
+/** 打开 Releases 下载页手动更新（Windows 不可写目录或关闭自动下载时使用） */
 export async function downloadUpdate(): Promise<void> {
   try {
     const opened = await window.sqraft.update.download();

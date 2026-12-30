@@ -94,6 +94,11 @@ async function openRecent(item: RecentEntry): Promise<void> {
 }
 
 /** 两步式清空：列表本身可重建，但误点一次就清掉还是太突然。 */
+async function removeRecent(item: RecentEntry): Promise<void> {
+  await window.sqraft.recent.remove(item.path);
+  await refreshRecent();
+}
+
 async function clearRecent(): Promise<void> {
   if (!clearArmed.value) {
     clearArmed.value = true;
@@ -168,22 +173,35 @@ async function detach(id: McpClientId): Promise<void> {
             </button>
           </div>
           <div v-if="recent.length > 0" class="recent-grid">
-            <button
+            <div
               v-for="item in recent"
               :key="item.path"
-              class="recent-card"
-              type="button"
-              :title="item.path"
+              class="recent-card-wrap"
               :class="{ gone: item.mtimeMs === null }"
-              @click="openRecent(item)"
             >
-              <span class="thumb">
-                <img v-if="item.thumbnail && item.mtimeMs !== null" :src="item.thumbnail" alt="" />
-                <span v-else class="thumb-empty">{{ initialOf(item) }}</span>
-              </span>
-              <span class="recent-name">{{ item.name }}</span>
-              <span class="recent-meta">{{ metaOf(item) }}</span>
-            </button>
+              <button
+                class="recent-card"
+                type="button"
+                :title="item.path"
+                @click="openRecent(item)"
+              >
+                <span class="thumb">
+                  <img v-if="item.thumbnail && item.mtimeMs !== null" :src="item.thumbnail" alt="" />
+                  <span v-else class="thumb-empty">{{ initialOf(item) }}</span>
+                </span>
+                <span class="recent-name">{{ item.name }}</span>
+                <span class="recent-meta">{{ metaOf(item) }}</span>
+              </button>
+              <button
+                class="recent-remove"
+                type="button"
+                :aria-label="t('welcome.recentRemove')"
+                :title="t('welcome.recentRemove')"
+                @click.stop="removeRecent(item)"
+              >
+                ×
+              </button>
+            </div>
           </div>
           <div v-else class="recent-empty">{{ t("welcome.recentEmpty") }}</div>
         </section>
@@ -428,7 +446,13 @@ kbd {
   gap: 10px;
 }
 
+.recent-card-wrap {
+  position: relative;
+  min-width: 0;
+}
+
 .recent-card {
+  width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -442,8 +466,39 @@ kbd {
   cursor: pointer;
 }
 
-.recent-card.gone {
+.recent-card-wrap.gone .recent-card {
   color: var(--text-faint);
+}
+
+.recent-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  background: var(--glass-strong);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast, 120ms) var(--ease, ease), color var(--dur-fast, 120ms) var(--ease, ease);
+}
+
+.recent-card-wrap:hover .recent-remove,
+.recent-card-wrap:focus-within .recent-remove {
+  opacity: 1;
+}
+
+.recent-remove:hover {
+  color: var(--danger, #d64545);
+  border-color: var(--danger, #d64545);
 }
 
 .thumb {
@@ -468,7 +523,7 @@ kbd {
   display: block;
 }
 
-.recent-card.gone .thumb {
+.recent-card-wrap.gone .thumb {
   opacity: 0.45;
 }
 

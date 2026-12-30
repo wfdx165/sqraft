@@ -10,7 +10,7 @@ vi.mock("electron", () => ({
   Menu: { buildFromTemplate: (template: unknown) => ({ template }), setApplicationMenu: vi.fn() },
   ipcMain: { on: vi.fn(), handle: vi.fn() },
   dialog: { showMessageBox: vi.fn() },
-  shell: { openPath: vi.fn() },
+  shell: { openPath: vi.fn(), openExternal: vi.fn(async () => {}) },
 }));
 
 vi.mock("./image-cache", () => ({ clearImageCache: vi.fn(async () => 0) }));
@@ -144,24 +144,44 @@ describe("应用菜单", () => {
     expect(helpSubmenu("darwin", { showDevTools: true }).map((item) => item.label)).toEqual([
       "检查更新…",
       "打开日志目录",
+      "帮助中心",
       undefined,
       "开发者工具",
       undefined,
       "关于 Sqraft",
     ]);
     expect(devtoolsItem("darwin")?.accelerator).toBe("Command+Alt+I");
-    // Windows/Linux 的 Ctrl+Shift+I 是渲染层的「插入图片」，所以用 F12
+    // Windows/Linux 的 Ctrl+Shift+I 是渲染层的「插入图片」，所以用 F12；帮助里合并了旧右侧菜单的快捷键入口
     for (const platform of ["win32", "linux"] as const) {
+      expect(helpSubmenu(platform, { showDevTools: true }).map((item) => item.label)).toEqual([
+        "检查更新…",
+        "打开日志目录",
+        "帮助中心",
+        "键盘快捷键",
+        undefined,
+        "开发者工具",
+        undefined,
+        "关于 Sqraft",
+      ]);
       expect(devtoolsItem(platform)?.accelerator).toBe("F12");
     }
   });
 
   it("打包版不显示开发者工具，也不留悬空分隔线", () => {
-    for (const platform of ["darwin", "win32", "linux"] as const) {
+    expect(helpSubmenu("darwin", { showDevTools: false }).map((item) => item.label)).toEqual([
+      "检查更新…",
+      "打开日志目录",
+      "帮助中心",
+      undefined,
+      "关于 Sqraft",
+    ]);
+    for (const platform of ["win32", "linux"] as const) {
       expect(devtoolsItem(platform, { showDevTools: false })).toBeUndefined();
       expect(helpSubmenu(platform, { showDevTools: false }).map((item) => item.label)).toEqual([
         "检查更新…",
         "打开日志目录",
+        "帮助中心",
+        "键盘快捷键",
         undefined,
         "关于 Sqraft",
       ]);
@@ -217,6 +237,26 @@ describe("主进程命令派发", () => {
     expect(await runMainCommand("app.openLogsDir")).toBe(true);
   });
 
+  it("帮助中心命令在主进程直接打开默认浏览器并按界面语言映射 lang", async () => {
+    const { shell } = await import("electron");
+    const { appOrigin } = await import("./origins");
+    const open = vi.mocked(shell.openExternal);
+    open.mockClear();
+    try {
+      setMainLanguage("zh-CN");
+      expect(await runMainCommand("app.helpCenter")).toBe(true);
+      expect(open).toHaveBeenLastCalledWith(`${appOrigin()}/help?lang=zh`);
+
+      for (const language of ["en-US", "ja-JP", "ko-KR"] as const) {
+        setMainLanguage(language);
+        expect(await runMainCommand("app.helpCenter")).toBe(true);
+        expect(open).toHaveBeenLastCalledWith(`${appOrigin()}/help?lang=en`);
+      }
+    } finally {
+      setMainLanguage("zh-CN");
+    }
+  });
+
   it("清缓存命令走主进程对话框并返回 true", async () => {
     const { dialog } = await import("electron");
     expect(await runMainCommand("app.clearImageCache")).toBe(true);
@@ -237,7 +277,7 @@ describe("主进程命令派发", () => {
   });
 });
 
-describe("主进程命令派发", () => {
+describe("主进程命令派发（重复）", () => {
   it("只处理 owner === main 的命令", async () => {
     expect(await runMainCommand("file.save")).toBe(false);
     expect(await runMainCommand("edit.undo")).toBe(false);
@@ -408,6 +448,57 @@ describe("菜单按会话状态置灰", () => {
     setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: true });
     for (const label of ["新建", "打开…", "打开最近", "保存", "撤销", "复制", "粘贴", "导出为"]) {
       expect(itemAt(label)?.enabled, label).toBe(false);
+    }
+  });
+});
+
+describe("帮助中心菜单项", () => {
+  it("未登录 / 锁定 / 只读 / 演示 / 无文档时都可点，点击用默认浏览器打开对应语言首页", async () => {
+    const { shell } = await import("electron");
+    const { appOrigin } = await import("./origins");
+    const open = vi.mocked(shell.openExternal);
+    try {
+      for (const state of [
+        { docOpen: false, presenting: false, signedIn: false, readOnly: false, locked: false },
+        { docOpen: true, presenting: false, signedIn: true, readOnly: true, locked: false },
+        { docOpen: true, presenting: true, signedIn: true, readOnly: false, locked: false },
+        { docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: true },
+      ]) {
+        setMenuState(state);
+        const help = buildTemplate("darwin").find((item) => item.label === "帮助");
+        const items = Array.isArray(help?.submenu) ? help.submenu : [];
+        const item = items.find((entry) => entry.label === "帮助中心");
+        expect(item).toBeTruthy();
+        expect(item?.enabled).not.toBe(false);
+        expect(item?.accelerator).toBeUndefined();
+        open.mockClear();
+        clickItem(item);
+        await Promise.resolve();
+        expect(open).toHaveBeenCalledWith(`${appOrigin()}/help?lang=zh`);
+      }
+    } finally {
+      setMainLanguage("zh-CN");
+      setMenuState({ docOpen: true, presenting: false, signedIn: true, readOnly: false, locked: false });
+    }
+  });
+
+  it("四语菜单名称跟随界面语言", () => {
+    const expected = {
+      "zh-CN": "帮助中心",
+      "en-US": "Help Center",
+      "ja-JP": "ヘルプセンター",
+      "ko-KR": "도움말 센터",
+    } as const;
+    try {
+      for (const [locale, label] of Object.entries(expected)) {
+        setMainLanguage(locale as keyof typeof expected);
+        const labels = buildTemplate("darwin").flatMap((item) =>
+          Array.isArray(item.submenu) ? item.submenu.map((child) => child.label) : [],
+        );
+        expect(labels).toContain(label);
+      }
+    } finally {
+      setMainLanguage("zh-CN");
     }
   });
 });

@@ -30,29 +30,44 @@ import type { MessageKey } from "../shared/i18n";
 import { runBuiltInAgentTool } from "./mcp-host";
 import { tabLabel } from "./tab-label";
 import { MAX_AGENT_IMAGES } from "./agent-images";
+import { clearAgentClipboardSnapshotForSession } from "./agent-editor-clipboard";
+import type { MentionSpan } from "./agent-mention";
 import { compactHistoryMessageContent, hasAttachmentBlock } from "./agent-history";
 import {
   MAX_TOTAL_ATTACHMENT_INJECT_CHARS,
   buildAttachmentInjection,
   clearAgentFiles,
+  discardQueuedAttachments,
   filesForTab,
   hasDesignSpecSource,
   hasPendingAttachments,
   markAttachmentsInjected,
+  markAttachmentsQueued,
   pendingAttachmentsForTab,
   refreshDesignSpec,
   updateDesignSpecInjection,
   type AgentDesignSpec,
+  type AgentFileAttachment,
 } from "./agent-files";
 
 export const MAX_AGENT_QUEUE = 12;
 
 export type AgentErrorInfo = { code: AiErrorCode; status: number | null; detail: string | null };
 
+export interface AgentNodeContext {
+  id: string;
+  name: string;
+  type: string;
+}
+
 export interface AgentQueuedMessage {
   id: string;
   text: string;
   images: AgentImageAttachment[];
+  /** 入队时快照的文件附件（只属于这一条队列消息；执行时注入，不读全局 pending） */
+  files: AgentFileAttachment[];
+  /** 入队时快照的选中节点上下文（只发给模型 id，界面显示名称 / 类型） */
+  node: AgentNodeContext | null;
 }
 
 export interface AgentImageAttachment {
@@ -90,6 +105,8 @@ export interface AgentUserTurn {
   images: AgentImageAttachment[];
   /** 本次消息自动带入请求的会话附件（只作界面展示，内容已在请求历史里） */
   files?: AgentUserFileRef[];
+  /** 发送时快照的选中节点上下文（发给模型只含 id，界面显示名称 / 类型） */
+  node?: AgentNodeContext;
 }
 
 export interface AgentAssistantTurn {
@@ -120,6 +137,10 @@ export interface AgentConversation {
   modelId: string | null;
   turns: AgentTurn[];
   draft: string;
+  /** 草稿里已插入的 `@文件名` token 范围（contenteditable 序列化兼容数据） */
+  mentionSpans: MentionSpan[];
+  /** 发送 / 入队或点 × 后暂停自动节点上下文，选区变化时复位 */
+  nodeContextDismissed: boolean;
   attachments: AgentImageAttachment[];
   /** 运行中回车入队的消息（只在内存里，按标签保留，关标签/新会话清空） */
   queue: AgentQueuedMessage[];
@@ -201,6 +222,8 @@ function newConversation(tabId: string, modelId: string | null): AgentConversati
     modelId,
     turns: [] as AgentTurn[],
     draft: "",
+    mentionSpans: [] as MentionSpan[],
+    nodeContextDismissed: false,
     attachments: [] as AgentImageAttachment[],
     queue: [] as AgentQueuedMessage[],
     queuePaused: false,
@@ -268,17 +291,25 @@ function disposeConversation(tabId: string): void {
     if (target.tabId === tabId) streamTargets.delete(runId);
   }
   histories.delete(tabId);
+  if (conv) clearAgentClipboardSnapshotForSession(conv.sessionId);
   clearAgentFiles(tabId);
   clearAgentUnread(tabId);
   delete conversationMap[tabId];
+}
+
+/** 清空队列并丢弃这些队列项对应的文件附件（已入队的附件隐藏着，不再回到草稿）。 */
+function clearQueuedMessages(conv: AgentConversation): void {
+  const ids = new Set(conv.queue.map((item) => item.id));
+  if (ids.size > 0) discardQueuedAttachments(conv.tabId, ids);
+  conv.queue = [];
+  conv.queuePaused = false;
 }
 
 export function stopAgent(tabId: string): void {
   const conv = conversationMap[tabId];
   if (!conv) return;
   // 停止是停止全部：立即清空该标签的待发送队列（包括出错暂停的队列）
-  conv.queue = [];
-  conv.queuePaused = false;
+  clearQueuedMessages(conv);
   if (!conv.running) return;
   conv.stopRequested = true;
   conv.stopping = true;
@@ -290,6 +321,7 @@ export function newConversationForTab(tabId: string): void {
   // 运行中不允许新会话：先停止再新建，避免误点清空正在进行的对话
   if (current?.running) return;
   const modelId = current?.modelId ?? aiUi.state?.selectedModel ?? null;
+  if (current) clearAgentClipboardSnapshotForSession(current.sessionId);
   histories.set(tabId, []);
   clearAgentFiles(tabId);
   clearAgentUnread(tabId);
@@ -313,15 +345,21 @@ export function removeConversationAttachment(tabId: string, attachmentId: string
 }
 
 /** 运行中入队：把当前草稿与附件移入队列并清空输入区；非运行态/无效/队列满返回 false。 */
-export function enqueueAgentMessage(tabId: string, rawText: string, images: AgentImageAttachment[] = []): boolean {
+export function enqueueAgentMessage(
+  tabId: string,
+  rawText: string,
+  images: AgentImageAttachment[] = [],
+  nodeContext: AgentNodeContext | null = null,
+): boolean {
   const conv = conversationMap[tabId];
   const text = rawText.trim();
+  const pendingFiles = pendingAttachmentsForTab(tabId);
   if (
     !conv ||
     !conv.running ||
     conv.stopRequested ||
     conv.stopping ||
-    (!text && images.length === 0 && !hasPendingAttachments(tabId))
+    (!text && images.length === 0 && !pendingFiles.some((file) => file.content.length > 0))
   ) {
     return false;
   }
@@ -330,28 +368,40 @@ export function enqueueAgentMessage(tabId: string, rawText: string, images: Agen
   if (!findModel(conv.modelId)) return false;
   if (images.length > MAX_AGENT_IMAGES) return false;
   if (images.length > 0 && !conversationSupportsVision(conv)) return false;
+  const queueId = nextId("queued");
+  const files = pendingFiles.map((file) => ({ ...file }));
   conv.queue.push({
-    id: nextId("queued"),
+    id: queueId,
     text,
     images: images.map((image) => ({ ...image })),
+    files,
+    node: nodeContext ? { ...nodeContext } : null,
   });
+  markAttachmentsQueued(
+    tabId,
+    files.map((file) => file.id),
+    queueId,
+  );
   conv.draft = "";
+  conv.mentionSpans = [];
   conv.attachments = [];
+  if (nodeContext) conv.nodeContextDismissed = true;
   return true;
 }
 
 export function removeQueuedMessage(tabId: string, id: string): void {
   const conv = conversationMap[tabId];
   if (!conv) return;
+  const removed = conv.queue.some((item) => item.id === id);
   conv.queue = conv.queue.filter((item) => item.id !== id);
+  if (removed) discardQueuedAttachments(tabId, new Set([id]));
   if (conv.queue.length === 0) conv.queuePaused = false;
 }
 
 export function clearQueue(tabId: string): void {
   const conv = conversationMap[tabId];
   if (!conv) return;
-  conv.queue = [];
-  conv.queuePaused = false;
+  clearQueuedMessages(conv);
 }
 
 /** 顶栏 Agent 按钮 / 视图菜单 / 快捷键：切换右下角 Agent 卡片显隐。 */
@@ -410,28 +460,24 @@ function mapContentForModel(content: AiChatMessage["content"], vision: boolean):
 function systemPrompt(session: TabSession, designSpec: AgentDesignSpec | null = null): string {
   const doc = session.store.doc;
   const pageNode = session.view.activePageId ? doc.nodes[session.view.activePageId] : null;
-  const selection = session.view.selection
-    .map((id) => doc.nodes[id])
-    .filter((node): node is NonNullable<typeof node> => Boolean(node))
-    .map((node) => `${node.id} (${node.name}, ${node.type})`);
   return [
     "You are Sqraft's built-in design agent.",
-    "You can inspect and edit only the current document tab through the provided tools. Never claim to have performed an action you did not call.",
-    "Use search_nodes/read_document/app_state to inspect the document instead of guessing. Prefer Token references when a design system exists; a strict Token mode rejects literal colors.",
-    "Do not try to open, close, save, export, or switch document files/tabs; the user does these manually. Every write tool call is one undo step.",
-    "If a model supports image input, screenshot returns an image for self-checking; otherwise use screenshot with format=\"text\".",
-    "Tool failures are returned as tool results — read them and correct your next call.",
-    "Reply in the user's language, concisely, and summarize the actual changes.",
-    "For local project files use list_files / read_file (workspace folder = the saved document's folder; attached files are also readable). write_file is restricted to design.md in the document folder; never claim to edit other files.",
-    "Session attachments (text, HTML, Markdown, Word, PowerPoint, PDF) are automatically extracted and included in the user message that first sees them; do not call read_file unless the content is marked truncated or you need another workspace file.",
+    "Edit only the current document tab via the provided tools; never claim an action you did not call.",
+    "Do exactly what the user requested for the target node(s), nothing more: no unrelated improvements, extra nodes/tokens/pages/renames/cleanup or design-system changes.",
+    "Use <selected_node_context> node_id directly (do not call get_selection) and the Active tab id below as tabId (do not call app_state just to fetch it). Minimize tool calls and stop once done.",
+    "Inspect only when needed: update the identified node with only changed fields; use at most one targeted search_nodes/read_document when current values are truly needed; do not scan the whole document first. Prefer Token references when a design system exists (strict Token mode rejects literal colors).",
+    "Do not open/save/export/switch files or tabs (the user does these); every write tool call is one undo step.",
+    "Call screenshot at most once, only when the user asks to see the result or complex layout/image rendering needs visual verification (format=\"text\" for non-vision models); never screenshot/read back simple edits to self-check.",
+    "Tool failures come back as tool results — read and correct the next call; stop and ask the user after the same failure twice.",
+    "Reply in the user's language concisely and summarize actual changes; if an ambiguous request could affect multiple nodes, ask one short clarifying question.",
+    "For local project files use list_files / read_file; attachments are auto-extracted into the user message (do not read_file unless truncated or another file is needed). write_file is restricted to design.md in the document folder; never claim to edit other files.",
     "",
     "Current environment:",
     `- Active tab id: ${session.id} (${tabLabel(session)})`,
     `- Active page: ${pageNode?.type === "page" ? `${pageNode.id} (${pageNode.name})` : "none"}`,
-    `- Selection: ${selection.length > 0 ? selection.join("; ") : "none"}`,
     `- Strict tokens: ${doc.strictTokens === true ? "on" : "off"}`,
     `- Attached files: ${filesForTab(session.id)
-      .filter((file) => file.status === "ready")
+      .filter((file) => file.status === "ready" && !file.queuedFor)
       .map((file) => {
         const meta: string[] = [file.kind];
         if (typeof file.pages === "number") meta.push(`${file.pages} pages`);
@@ -920,9 +966,19 @@ async function runLoop(conv: AgentConversation, session: TabSession): Promise<Ag
   }
 }
 
-function userContent(text: string, images: AgentImageAttachment[], attachmentBlock = ""): AiContent {
+function nodeContextBlock(node: AgentNodeContext): string {
+  return `<selected_node_context>\nnode_id: ${node.id}\n</selected_node_context>`;
+}
+
+function userContent(
+  text: string,
+  images: AgentImageAttachment[],
+  attachmentBlock = "",
+  nodeContext: AgentNodeContext | null = null,
+): AiContent {
   const trimmed = text.trim();
-  const combined = [trimmed, attachmentBlock].filter(Boolean).join("\n\n");
+  const nodeBlock = nodeContext ? nodeContextBlock(nodeContext) : "";
+  const combined = [trimmed, nodeBlock, attachmentBlock].filter(Boolean).join("\n\n");
   if (images.length === 0) return combined;
   const parts: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> = [];
   if (combined) parts.push({ type: "text", text: combined });
@@ -942,10 +998,15 @@ async function runUserMessage(
   session: TabSession,
   rawText: string,
   images: AgentImageAttachment[],
+  queuedFiles?: AgentFileAttachment[],
+  nodeContext: AgentNodeContext | null = null,
 ): Promise<AgentRunOutcome> {
   const text = rawText.trim();
   const attachments = images.map((image) => ({ ...image }));
-  const pendingFiles = pendingAttachmentsForTab(conv.tabId).filter((file) => file.content.length > 0);
+  const sourceFiles = queuedFiles ?? pendingAttachmentsForTab(conv.tabId);
+  const pendingFiles = sourceFiles.filter(
+    (file) => file.status === "ready" && file.content.length > 0,
+  );
   const attachmentBlock = buildAttachmentInjection(pendingFiles, attachmentInjectBudget(conv));
   const userFiles = pendingFiles.map((file) => ({
     name: file.name,
@@ -959,13 +1020,17 @@ async function runUserMessage(
     text,
     images: attachments,
     ...(userFiles.length > 0 ? { files: userFiles } : {}),
+    ...(nodeContext ? { node: { ...nodeContext } } : {}),
   });
   const history = histories.get(conv.tabId) ?? [];
   histories.set(conv.tabId, history);
-  history.push({ role: "user", content: userContent(text, attachments, attachmentBlock) });
+  history.push({
+    role: "user",
+    content: userContent(text, attachments, attachmentBlock, nodeContext),
+  });
   markAttachmentsInjected(
     conv.tabId,
-    pendingFiles.map((file) => file.id),
+    queuedFiles ? queuedFiles.map((file) => file.id) : pendingFiles.map((file) => file.id),
   );
   conv.error = null;
   return runLoop(conv, session);
@@ -976,7 +1041,7 @@ async function consumeQueue(conv: AgentConversation, session: TabSession): Promi
   while (conversationMap[conv.tabId] === conv && !conv.queuePaused && !conv.stopRequested) {
     const next = conv.queue.shift();
     if (!next) return;
-    const outcome = await runUserMessage(conv, session, next.text, next.images);
+    const outcome = await runUserMessage(conv, session, next.text, next.images, next.files, next.node);
     if (conversationMap[conv.tabId] !== conv) return;
     if (outcome === "error") {
       conv.queuePaused = conv.queue.length > 0;
@@ -1037,8 +1102,7 @@ function notifyAgentCompletion(conv: AgentConversation, kind: AgentCompletionKin
 async function afterRun(conv: AgentConversation, session: TabSession, outcome: AgentRunOutcome): Promise<void> {
   if (conversationMap[conv.tabId] !== conv) return;
   if (outcome === "stopped") {
-    conv.queue = [];
-    conv.queuePaused = false;
+    clearQueuedMessages(conv);
     return;
   }
   if (outcome === "error") {
@@ -1053,7 +1117,12 @@ async function afterRun(conv: AgentConversation, session: TabSession, outcome: A
   else if (conv.status === "error") notifyAgentCompletion(conv, "error");
 }
 
-export async function sendAgentMessage(tabId: string, rawText: string, images: AgentImageAttachment[] = []): Promise<boolean> {
+export async function sendAgentMessage(
+  tabId: string,
+  rawText: string,
+  images: AgentImageAttachment[] = [],
+  nodeContext: AgentNodeContext | null = null,
+): Promise<boolean> {
   const conv = ensureConversation(tabId);
   const text = rawText.trim();
   if (conv.running || (!text && images.length === 0 && !hasPendingAttachments(tabId))) return false;
@@ -1072,8 +1141,10 @@ export async function sendAgentMessage(tabId: string, rawText: string, images: A
     return false;
   }
   conv.draft = "";
+  conv.mentionSpans = [];
   conv.attachments = [];
-  const outcome = await runUserMessage(conv, session, text, images);
+  if (nodeContext) conv.nodeContextDismissed = true;
+  const outcome = await runUserMessage(conv, session, text, images, undefined, nodeContext);
   await afterRun(conv, session, outcome);
   return true;
 }

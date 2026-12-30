@@ -37,8 +37,8 @@ export function appBundlePathOf(executable: string): string | null {
 
 export interface InstallSupport {
   /**
-   * install：能下载并替换应用包（macOS arm64 / x64，同名架构包）。
-   * notify：只能提示新版本并打开下载页（Windows，本版不做静默安装）。
+   * install：能下载并安装更新（macOS arm64 / x64；Windows 可写目录）。
+   * notify：只能提示新版本并打开下载页（Windows 安装目录不可写时）。
    * none：连检查都不做（开发态 / 其他平台）。
    */
   mode: "install" | "notify" | "none";
@@ -72,7 +72,7 @@ async function defaultIsWritable(dir: string): Promise<boolean> {
 export async function resolveInstallSupport(options: SupportOptions): Promise<InstallSupport> {
   const writable = options.isWritable ?? defaultIsWritable;
   if (!options.packaged) return { mode: "none", reason: t("update.dev"), appPath: null };
-  // Windows：安装目录可写就静默安装；所有用户装到 Program Files 时退化为只提示
+  // Windows：安装目录可写时允许退出后启动安装器；不可写目录退化为只提示
   if (options.platform === "win32") {
     if (options.arch !== "x64") return { mode: "none", reason: t("update.reasonArch"), appPath: null };
     const installDir = win32.dirname(options.executable);
@@ -100,65 +100,17 @@ export async function resolveInstallSupport(options: SupportOptions): Promise<In
 
 export interface WindowsInstallPaths {
   installerPath: string;
-  scriptPath: string;
-  logPath: string;
-  failedPath: string;
-  markerPath: string;
 }
 
-/** Windows 安装包与助手脚本都放在 `userData/updates`。 */
+/** Windows 已下载的安装包放在 `userData/updates`。 */
 export function windowsInstallPathsOf(userData: string, version: string): WindowsInstallPaths {
-  const updates = join(userData, "updates");
   return {
-    installerPath: join(updates, `Sqraft-${version}-windows-x64-setup.exe`),
-    scriptPath: join(updates, "install.ps1"),
-    logPath: join(updates, "install.log"),
-    failedPath: join(updates, "install-failed.json"),
-    markerPath: join(updates, "launched"),
+    installerPath: join(userData, "updates", `Sqraft-${version}-windows-x64-setup.exe`),
   };
 }
 
-export interface WindowsScriptOptions extends WindowsInstallPaths {
-  /** 主进程 pid：脚本等它退出后才运行安装器 */
-  pid: number;
-  version: string;
-  installDir: string;
-  appExe: string;
-}
-
-function psQuote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
 /**
- * Windows 安装助手：等主进程退出 → 静默安装到原目录 → 拉起新版本。
- * `/D=` 必须原样作为最后一个参数（NSIS 规则），路径含空格也不能加引号。
- */
-export function buildWindowsInstallScript(options: WindowsScriptOptions): string {
-  return `$ErrorActionPreference = 'Stop'
-$appPid = ${options.pid}
-$installer = ${psQuote(options.installerPath)}
-$installDir = ${psQuote(options.installDir)}
-$appExe = ${psQuote(options.appExe)}
-$failed = ${psQuote(options.failedPath)}
-$log = ${psQuote(options.logPath)}
-$version = ${psQuote(options.version)}
-try {
-  Wait-Process -Id $appPid -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 600
-  $p = Start-Process -FilePath $installer -ArgumentList "/S /D=$installDir" -PassThru -Wait -WindowStyle Hidden
-  if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
-  Start-Process -FilePath $appExe
-  Add-Content -Path $log -Value "$(Get-Date -Format o) installed $version" -Encoding UTF8
-} catch {
-  Set-Content -Path $failed -Value $version -Encoding UTF8
-  Add-Content -Path $log -Value "$(Get-Date -Format o) $($_)" -Encoding UTF8
-}
-`;
-}
-
-/**
- * 读失败回执内容：正常是纯版本号；兼容旧版/异常写下的 `{"version":...}` JSON。
+ * 读失败回执内容：兼容旧版纯版本号与旧安装助手写入的 `{"version":...}` JSON。
  * 返回 null 表示回执为空。
  */
 export function parseFailedVersion(text: string): string | null {
@@ -182,16 +134,6 @@ export function parseFailedVersion(text: string): string | null {
 export function updateArtifactPath(platform: NodeJS.Platform, userData: string, version: string | null): string {
   if (platform === "win32" && version) return windowsInstallPathsOf(userData, version).installerPath;
   return join(userData, "updates", "update.zip");
-}
-
-/** 拉起 detached 的 PowerShell 助手；调用后主进程可以退出。 */
-export function spawnWindowsInstallerSync(options: WindowsScriptOptions): void {
-  const child = spawn(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", options.scriptPath],
-    { detached: true, stdio: "ignore", windowsHide: true },
-  );
-  child.unref();
 }
 
 function shellQuote(value: string): string {

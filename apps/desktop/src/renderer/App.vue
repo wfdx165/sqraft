@@ -62,6 +62,7 @@ import { checkForUpdates, installUpdates } from "./update";
 import { locale, t } from "./i18n";
 import { togglePresenter } from "./presenter";
 import { menuStateOf } from "./menu-state";
+import { windowsMenuKeyAction } from "./windows-menu-keys";
 import {
   panelWidths,
   persistPanelWidths,
@@ -204,7 +205,17 @@ async function handleAccountEnd(_reason: AccountEndReason): Promise<boolean> {
   return closeAllDocuments();
 }
 
+/** Windows 原生菜单栏移除后，原菜单加速键由根组件统一接住（登录门也生效）。 */
+function onWindowsMenuKey(e: KeyboardEvent): void {
+  if (e.isComposing) return;
+  const action = windowsMenuKeyAction(e, window.sqraft.platform);
+  if (!action) return;
+  e.preventDefault();
+  void window.sqraft.menu.invoke(action);
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onWindowsMenuKey);
   uninstall = installShortcuts();
   installFileSession();
   installMcpHost();
@@ -328,6 +339,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.removeEventListener("pointermove", onResizeMove);
+  window.removeEventListener("keydown", onWindowsMenuKey);
   uninstall();
   uninstallMenu();
   uninstallDoc();

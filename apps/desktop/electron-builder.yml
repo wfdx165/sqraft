@@ -81,7 +81,7 @@ mac:
       arch:
         - arm64
         - x64
-# Windows：只出 x64 的 NSIS 安装器。未签名，本版也不做静默升级（ADR-0033）。
+# Windows：只出 x64 的 NSIS 安装器。未签名；点「现在重启」后打开可见安装器并退出。
 win:
   icon: build/icon.ico
   target:
@@ -98,6 +98,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Sqraft
+  # 安装完成页默认勾选“运行 Sqraft”，点完成后自动打开新版本
+  runAfterFinish: true
   # 卸载不碰用户数据：偏好、最近文件、MCP 配置都留着
   deleteAppDataOnUninstall: false
   # 与应用内四语对齐；安装器按系统语言自动选择

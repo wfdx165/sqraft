@@ -18,6 +18,8 @@ export interface CloseGuardHost {
 
 export class CloseGuard {
   private dirty = false;
+  /** 用户在关闭/退出确认里点了取消：调用方用它撤销「本次退出附带的操作」（如重启安装）。 */
+  private onCancel: (() => void) | null = null;
   /** 本次关闭/退出已经放行：close 事件不再拦，避免"确认后又被问一次" */
   private allow = false;
   /** 这次询问是不是退出（渲染层据此决定关窗还是退进程） */
@@ -37,6 +39,10 @@ export class CloseGuard {
 
   setDirty(dirty: boolean): void {
     this.dirty = dirty;
+  }
+
+  setCancelHandler(listener: (() => void) | null): void {
+    this.onCancel = listener;
   }
 
   get isDirty(): boolean {
@@ -76,6 +82,7 @@ export class CloseGuard {
   cancelClose(): void {
     this.pending = false;
     this.quitRequested = false;
+    this.onCancel?.();
   }
 
   private ask(): void {
@@ -97,6 +104,11 @@ const guard = new CloseGuard({
 function applyTitle(name: string, dirty: boolean): void {
   if (!window || window.isDestroyed()) return;
   window.setTitle(name ? `${name}${dirty ? " •" : ""} — Sqraft` : "Sqraft");
+}
+
+/** 注册取消回调：用户取消退出时触发（重复注册后一次生效）。 */
+export function setCloseCancelHandler(listener: (() => void) | null): void {
+  guard.setCancelHandler(listener);
 }
 
 /** 绑定窗口的关闭拦截；调用前 close 事件不会真正关闭窗口。 */

@@ -6,6 +6,7 @@ const now = 1_700_000_000_000;
 function input(overrides: Partial<ReconcileInput> = {}): ReconcileInput {
   return {
     currentVersion: "0.1.0",
+    platform: "darwin",
     prefs: {},
     failedVersion: null,
     zipPresent: false,
@@ -48,6 +49,25 @@ describe("启动状态恢复", () => {
       readySince: undefined,
       remindedVersion: undefined,
       failedVersion: "0.2.0",
+    });
+  });
+
+  it("Windows 安装失败显示安装失败文案，不误称已回滚", () => {
+    const result = reconcileOnStart(
+      input({
+        platform: "win32",
+        failedVersion: "0.2.0",
+        zipPresent: true,
+        prefs: { readyVersion: "0.2.0" },
+      }),
+    );
+    expect(result.message).toEqual({
+      key: "update.installFailed",
+      params: { failed: "0.2.0", current: "0.1.0" },
+    });
+    expect(result.prompt).toEqual({
+      key: "update.installFailedPrompt",
+      params: { failed: "0.2.0" },
     });
   });
 

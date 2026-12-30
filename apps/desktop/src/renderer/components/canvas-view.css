@@ -100,7 +100,8 @@
 
 .zoom-bar {
   position: absolute;
-  right: 306px;
+  /* 右侧面板宽度 / 显隐变化时实时避让：默认面板 276 + 14 边距 + 16 间距 = 306px */
+  right: calc(var(--right-w, 290px) + 16px);
   bottom: 22px;
   z-index: 7;
   display: flex;
@@ -119,7 +120,7 @@
 
 .zoom-menu {
   position: absolute;
-  right: 306px;
+  right: calc(var(--right-w, 290px) + 16px);
   bottom: 58px;
   z-index: 6;
   min-width: 132px;

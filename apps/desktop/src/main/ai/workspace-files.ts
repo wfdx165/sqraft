@@ -5,14 +5,22 @@
  * 路径只接受工作区相对路径，解析符号链接后仍必须落在根目录内；
  * 写入固定为根目录下的 design.md，使用原子写。
  */
-import { readFile, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   AI_DESIGN_FILE_NAME,
+  AI_MENTION_MAX_DEPTH,
+  AI_MENTION_MAX_FILES,
+  MAX_AI_DOCUMENT_BYTES,
   MAX_AI_FILE_BYTES,
+  aiAttachmentEntryKindOf,
   hasAiTextExtension,
+  type AiAttachmentEntryKind,
+  type AiAttachmentErrorCode,
 } from "../../shared/ai-files";
 import type {
+  AiWorkspaceAttachmentFile,
+  AiWorkspaceAttachmentListResult,
   AiWorkspaceListResult,
   AiWorkspaceReadResult,
   AiWorkspaceWriteResult,
@@ -23,6 +31,9 @@ export const MAX_LIST_FILES = 200;
 export const MAX_LIST_DEPTH = 4;
 export const MAX_LINES_PER_READ = 2000;
 export const DEFAULT_READ_LINES = 500;
+/** `@` 候选列表的安全预算：最多访问的目录数与收集到的候选数（再统一排序取前 500） */
+export const MAX_MENTION_DIRS = 2000;
+export const MAX_MENTION_COLLECT = 2000;
 
 const IGNORED_DIRS = new Set([".git", "node_modules", "out", "dist", "release"]);
 
@@ -147,6 +158,126 @@ export async function listWorkspaceTextFiles(root: string): Promise<AiWorkspaceL
   }
   await walk(root, 0);
   return { ok: true, files };
+}
+
+/**
+ * `@` 候选文件列表：图片 + 文本 + PDF/DOCX/PPTX；递归 6 层，跳过隐藏项 / 忽略目录 / 符号链接。
+ * 先收集（受目录数与候选数预算限制）再按相对路径全局排序，截取前 500 个；返回文件大小供同步上限校验。
+ */
+export async function listWorkspaceAttachmentFiles(root: string): Promise<AiWorkspaceAttachmentListResult> {
+  const collected: string[] = [];
+  let visitedDirs = 0;
+  let budgetHit = false;
+
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (budgetHit || depth > AI_MENTION_MAX_DEPTH) return;
+    if (visitedDirs >= MAX_MENTION_DIRS || collected.length >= MAX_MENTION_COLLECT) {
+      budgetHit = true;
+      return;
+    }
+    visitedDirs += 1;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (budgetHit) return;
+      if (collected.length >= MAX_MENTION_COLLECT) {
+        budgetHit = true;
+        return;
+      }
+      if (entry.name.startsWith(".") || IGNORED_DIRS.has(entry.name)) continue;
+      if (entry.isSymbolicLink()) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full, depth + 1);
+      } else if (entry.isFile() && aiAttachmentEntryKindOf(entry.name)) {
+        collected.push(relative(root, full).split(sep).join("/"));
+      }
+    }
+  }
+
+  await walk(root, 0);
+  collected.sort((a, b) => a.localeCompare(b));
+  const truncated = budgetHit || collected.length > AI_MENTION_MAX_FILES;
+  const sliced = collected.slice(0, AI_MENTION_MAX_FILES);
+  const resolved = await Promise.all(
+    sliced.map(async (path): Promise<AiWorkspaceAttachmentFile | null> => {
+      const kind = aiAttachmentEntryKindOf(path);
+      if (!kind) return null;
+      try {
+        const info = await lstat(join(root, path));
+        if (!info.isFile() || info.isSymbolicLink()) return null;
+        return { path, kind, size: info.size };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const files = resolved.filter((item): item is AiWorkspaceAttachmentFile => item !== null);
+  return { ok: true, files, truncated };
+}
+
+export type WorkspaceAttachmentRaw =
+  | { ok: true; kind: "text"; path: string; content: string; size: number }
+  | { ok: true; kind: Exclude<AiAttachmentEntryKind, "text">; path: string; bytes: Uint8Array; size: number }
+  | { ok: false; code: AiAttachmentErrorCode; error: string };
+
+/**
+ * 读取 `@` 选中的工作区附件（纯 Node，不解析文档）：
+ * - 只接受工作区相对路径；拒绝符号链接、目录穿越与工作区外路径；
+ * - 只接受图片 / 文本 / PDF / DOCX / PPTX 白名单；
+ * - 文本 ≤ 1MB 且须为有效 UTF-8 无 NUL；图片与文档 ≤ 20MB。
+ */
+export async function readWorkspaceAttachmentRaw(root: string, rawPath: unknown): Promise<WorkspaceAttachmentRaw> {
+  const target = resolveWorkspaceRelative(root, rawPath);
+  if (!target) return { ok: false, code: "unreadable", error: "路径不在工作区内或格式不合法" };
+  try {
+    const linkInfo = await lstat(target);
+    if (linkInfo.isSymbolicLink()) return { ok: false, code: "unreadable", error: "不支持符号链接" };
+    const real = await realpath(target);
+    if (!inside(root, real)) return { ok: false, code: "unreadable", error: "路径不在工作区内" };
+    const info = await stat(real);
+    if (!info.isFile()) return { ok: false, code: "unreadable", error: "目标不是文件" };
+    const rel = relative(root, real).split(sep).join("/");
+    const kind = aiAttachmentEntryKindOf(rel);
+    if (!kind) return { ok: false, code: "unsupported", error: "不支持的文件类型" };
+    if (kind === "text") {
+      if (info.size > MAX_AI_FILE_BYTES) return { ok: false, code: "too_large", error: "文件超过 1MB 上限" };
+      const bytes = await readFile(real);
+      if (bytes.length > MAX_AI_FILE_BYTES) return { ok: false, code: "too_large", error: "文件超过 1MB 上限" };
+      if (bytes.includes(0)) return { ok: false, code: "unreadable", error: "不支持二进制文件" };
+      let content: string;
+      try {
+        content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        return { ok: false, code: "unreadable", error: "文件不是有效的 UTF-8 文本" };
+      }
+      return { ok: true, kind: "text", path: rel, content, size: bytes.length };
+    }
+    if (info.size > MAX_AI_DOCUMENT_BYTES) {
+      return {
+        ok: false,
+        code: "too_large",
+        error: kind === "image" ? "图片文件超过 20MB 上限" : "文件超过 20MB 上限",
+      };
+    }
+    const bytes = new Uint8Array(await readFile(real));
+    if (bytes.length > MAX_AI_DOCUMENT_BYTES) {
+      return {
+        ok: false,
+        code: "too_large",
+        error: kind === "image" ? "图片文件超过 20MB 上限" : "文件超过 20MB 上限",
+      };
+    }
+    return { ok: true, kind, path: rel, bytes, size: bytes.length };
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    return { ok: false, code: "unreadable", error: code === "ENOENT" ? "文件不存在" : errorMessage(error) };
+  }
 }
 
 export async function writeWorkspaceDesignFile(

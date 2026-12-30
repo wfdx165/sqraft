@@ -50,10 +50,13 @@ describe("关闭守卫", () => {
     expect(calls).toEqual(["ask:false", "close", "ask:false"]);
   });
 
-  it("取消后仍然拦截，下次关闭会再问一次", () => {
+  it("取消后仍然拦截，下次关闭会再问一次，并触发取消回调", () => {
     const { guard, calls } = makeGuard({ dirty: true });
+    const cancelled = vi.fn();
+    guard.setCancelHandler(cancelled);
     guard.blockClose();
     guard.cancelClose();
+    expect(cancelled).toHaveBeenCalledTimes(1);
     expect(guard.blockClose()).toBe(true);
     expect(calls).toEqual(["ask:false", "ask:false"]);
   });

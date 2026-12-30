@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
- * 顶部模块（ADR-0041）：Home + 文档标签 + `＋`，右端是保存状态、更新、演示与 `⋯`。
+ * 顶部模块（ADR-0041）：Windows 最左是菜单按钮；Home + 文档标签 + `＋`，右端是保存状态、更新、演示。
  *
  * 固定 34px、贴窗口顶部；macOS 左侧给红绿灯留 80px，整行空白处可拖窗口。
  * 工具不在这里——它们在画布左缘的 `ToolRail`。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { closeTabById, fileState, newDocument, openDocument, reopenClosedTab, saveDocument, saveDocumentAs } from "../file-session";
+import { toContextMenuItems } from "../app-menu";
+import type { AppMenuItem } from "../../shared/ipc";
 import { activateTab, ui } from "../store";
 import { togglePanel, togglePanels } from "../focus";
 import { docTabs, moveTab, sessionState, type TabSession } from "../sessions";
@@ -169,6 +171,22 @@ function openPanelMenu(e: MouseEvent): void {
   );
 }
 
+/** Windows 左上角三横线菜单：主进程给完整菜单模型，渲染层用自绘菜单展示。 */
+async function openAppMenu(e: MouseEvent): Promise<void> {
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  let model: AppMenuItem[];
+  try {
+    model = await window.sqraft.menu.model();
+  } catch {
+    return;
+  }
+  openContextMenu(
+    { x: rect.left, y: rect.bottom + 4 },
+    toContextMenuItems(model, (action) => void window.sqraft.menu.invoke(action)),
+  );
+}
+
+/** macOS 顶栏右侧 `⋯` 快捷菜单（Windows 用左上角菜单，不显示这个入口）。 */
 function openMoreMenu(e: MouseEvent): void {
   const doc = ui.docOpen;
   const editable = !accountReadOnly.value;
@@ -259,6 +277,9 @@ onBeforeUnmount(() => {
 
 <template>
   <header class="topbar" :class="{ 'with-lights': isMac }">
+    <button v-if="!isMac" class="icon menu-button" v-tip="{ label: t('toolbar.more') }" @click="openAppMenu">
+      <Icon name="menu" />
+    </button>
     <div class="tabs" ref="tabsEl" @wheel="onTabsWheel">
       <button class="tab home" :class="{ on: sessionState.activeId === 'home' }" @click="activate('home')">
         <Icon name="home" :size="11" class="tab-icon" />
@@ -359,7 +380,7 @@ onBeforeUnmount(() => {
       <button class="icon" :disabled="!ui.docOpen" v-tip="{ label: t('toolbar.present'), shortcut: keyLabel('view.present') }" @click="present">
         <Icon name="play" />
       </button>
-      <button class="icon" v-tip="{ label: t('toolbar.more') }" @click="openMoreMenu">
+      <button v-if="isMac" class="icon" v-tip="{ label: t('toolbar.more') }" @click="openMoreMenu">
         <span class="dots">⋯</span>
       </button>
     </div>
@@ -641,6 +662,10 @@ onBeforeUnmount(() => {
     opacity: 0.45;
     transform: scale(0.8);
   }
+}
+
+.menu-button {
+  -webkit-app-region: no-drag;
 }
 
 .dots {

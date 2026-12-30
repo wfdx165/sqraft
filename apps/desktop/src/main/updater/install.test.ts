@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   buildInstallScript,
-  buildWindowsInstallScript,
   parseFailedVersion,
   resolveInstallSupport,
   updateArtifactPath,
@@ -40,7 +39,7 @@ describe("更新支持判定", () => {
     expect(support.mode).toBe("none");
   });
 
-  it("打包后的 Windows 目录可写 → 静默安装", async () => {
+  it("打包后的 Windows 目录可写 → 支持下载后在应用内触发安装器", async () => {
     const support = await resolveInstallSupport({
       packaged: true,
       platform: "win32",
@@ -127,27 +126,18 @@ describe("安装脚本", () => {
     expect(script).toContain('*" arm64 "*) GOT_ARCH=arm64');
   });
 
-  it("生成的脚本通过 /bin/sh 语法检查", () => {
+  it.skipIf(process.platform === "win32")("生成的脚本通过 /bin/sh 语法检查", () => {
     const script = buildInstallScript(scriptOptions({ expectedArch: "x64" }));
     const result = spawnSync("/bin/sh", ["-n"], { input: script, encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
   });
 });
 
-describe("Windows 安装脚本与回执", () => {
-  it("失败回执写纯版本号，不再写 JSON", () => {
-    const paths = windowsInstallPathsOf("/tmp/userData", "0.2.0");
-    const script = buildWindowsInstallScript({
-      ...paths,
-      pid: 42,
-      version: "0.2.0",
-      installDir: "C:\\Program Files\\Sqraft",
-      appExe: "C:\\Program Files\\Sqraft\\Sqraft.exe",
-    });
-    expect(script).toContain("Set-Content -Path $failed -Value $version -Encoding UTF8");
-    expect(script).not.toContain("ConvertTo-Json");
-    // /D= 必须原样跟在 /S 后面（NSIS 规则）
-    expect(script).toContain('"/S /D=$installDir"');
+describe("Windows 安装包与历史回执", () => {
+  it("安装包路径只指向已下载的 NSIS 安装器", () => {
+    const paths = windowsInstallPathsOf("C:\\Users\\me\\AppData\\Roaming\\Sqraft", "0.2.0");
+    expect(Object.keys(paths)).toEqual(["installerPath"]);
+    expect(paths.installerPath).toMatch(/updates[\\/]Sqraft-0\.2\.0-windows-x64-setup\.exe$/);
   });
 
   it("parseFailedVersion 兼容纯文本与旧 JSON 回执", () => {
@@ -160,6 +150,6 @@ describe("Windows 安装脚本与回执", () => {
   it("跨平台清理路径：Windows 按版本定位安装器，其它回退 update.zip", () => {
     expect(updateArtifactPath("win32", "C:\\data", "0.2.0")).toMatch(/updates[\\/]Sqraft-0\.2\.0-windows-x64-setup\.exe$/);
     expect(updateArtifactPath("win32", "C:\\data", null)).toMatch(/updates[\\/]update\.zip$/);
-    expect(updateArtifactPath("darwin", "/data", "0.2.0")).toBe("/data/updates/update.zip");
+    expect(updateArtifactPath("darwin", "/data", "0.2.0")).toMatch(/[/\\]data[/\\]updates[/\\]update\.zip$/);
   });
 });

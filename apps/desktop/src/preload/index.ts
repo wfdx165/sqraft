@@ -4,6 +4,8 @@ import {
   type AgentNotifyPayload,
   type AppInfo,
   type AppLogLevel,
+  type AppMenuAction,
+  type AppMenuItem,
   type CloseRequest,
   type ExportMatrixRequest,
   type ExportMatrixResult,
@@ -38,6 +40,9 @@ import {
   type AiExtractAttachmentResult,
   type AiModelsResult,
   type AiState,
+  type AiWorkspaceAttachmentListResult,
+  type AiWorkspaceAttachmentReadInput,
+  type AiWorkspaceAttachmentReadResult,
   type AiWorkspaceListResult,
   type AiWorkspaceReadInput,
   type AiWorkspaceReadResult,
@@ -125,6 +130,8 @@ const api: SqraftApi = {
     list: () => ipcRenderer.invoke(CHANNELS.recentList) as Promise<RecentEntry[]>,
     putThumbnail: (request: RecentThumbnailRequest) =>
       ipcRenderer.invoke(CHANNELS.recentThumbnail, request) as Promise<void>,
+    remove: (path: string) =>
+      ipcRenderer.invoke(CHANNELS.recentRemove, path) as Promise<void>,
     clear: () => ipcRenderer.invoke(CHANNELS.recentClear) as Promise<void>,
   },
   update: {
@@ -168,6 +175,10 @@ const api: SqraftApi = {
       ipcRenderer.invoke(CHANNELS.aiReadWorkspaceFile, input) as Promise<AiWorkspaceReadResult>,
     listWorkspaceFiles: (root: string) =>
       ipcRenderer.invoke(CHANNELS.aiListWorkspaceFiles, root) as Promise<AiWorkspaceListResult>,
+    listWorkspaceAttachments: (root: string) =>
+      ipcRenderer.invoke(CHANNELS.aiListWorkspaceAttachments, root) as Promise<AiWorkspaceAttachmentListResult>,
+    readWorkspaceAttachment: (input: AiWorkspaceAttachmentReadInput) =>
+      ipcRenderer.invoke(CHANNELS.aiReadWorkspaceAttachment, input) as Promise<AiWorkspaceAttachmentReadResult>,
     writeDesignSpec: (root: string, content: string) =>
       ipcRenderer.invoke(CHANNELS.aiWriteDesignSpec, root, content) as Promise<AiWorkspaceWriteResult>,
     extractAttachment: (input: AiExtractAttachmentInput) =>
@@ -220,6 +231,8 @@ const api: SqraftApi = {
     },
     setBindings: (bindings: Record<string, string>) => ipcRenderer.send(CHANNELS.menuSetBindings, bindings),
     setState: (state: MenuState) => ipcRenderer.send(CHANNELS.menuSetState, state),
+    model: () => ipcRenderer.invoke(CHANNELS.menuModel) as Promise<AppMenuItem[]>,
+    invoke: (action: AppMenuAction) => ipcRenderer.invoke(CHANNELS.menuInvoke, action) as Promise<void>,
   },
   app: {
     info: () => ipcRenderer.invoke(CHANNELS.appInfo) as Promise<AppInfo>,

@@ -210,6 +210,14 @@ export function registerFileChannels(): void {
     },
   );
 
+  ipcMain.handle(CHANNELS.recentRemove, async (_event, rawPath: unknown): Promise<void> => {
+    if (typeof rawPath !== "string" || !rawPath.trim()) return;
+    const path = rawPath.trim();
+    await forgetRecentFile(path);
+    await pruneThumbnails(thumbnailDir(), listRecentFiles()).catch(() => undefined);
+    logApp("info", "recent remove", { path });
+  });
+
   ipcMain.handle(CHANNELS.recentClear, async (): Promise<void> => {
     const before = listRecentFiles().length;
     await clearRecentFiles();

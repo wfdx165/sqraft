@@ -100,6 +100,7 @@ export const COMMAND_IDS = [
   "app.shortcuts",
   "app.clearImageCache",
   "app.openLogsDir",
+  "app.helpCenter",
   "app.about",
   "app.checkUpdates",
 ] as const;
@@ -199,6 +200,7 @@ export const COMMANDS: readonly AppCommand[] = [
   { id: "app.shortcuts", labelKey: "shortcuts.title", group: "app", owner: "main" },
   { id: "app.clearImageCache", labelKey: "menu.clearImageCache", group: "app", owner: "main", menu: true },
   { id: "app.openLogsDir", labelKey: "menu.openLogs", group: "app", owner: "main", menu: true },
+  { id: "app.helpCenter", labelKey: "menu.helpCenter", group: "app", owner: "main", menu: true },
   { id: "app.about", labelKey: "menu.about", group: "app", owner: "main", menu: true },
   { id: "app.checkUpdates", labelKey: "menu.checkUpdates", group: "app", owner: "main", menu: true },
 ];

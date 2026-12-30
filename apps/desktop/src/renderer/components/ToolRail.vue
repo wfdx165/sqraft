@@ -3,7 +3,7 @@
  * 画布左缘的工具竖条（ADR-0041）：拖动 / 编辑模式 + 八个绘图工具。
  *
  * 位置跟左栏宽度走（`--left-w`）；左栏收起（顶栏面板开关或 `⌘\`）时贴到 12px。
- * 顶部胶囊已退场，文件级动作在 `TopBar` 的 `⋯` 里。
+ * 顶部胶囊已退场，文件级动作在 `TopBar` 左上角菜单里。
  */
 import { computed } from "vue";
 import { docStore, switchMode, ui, type ToolKind } from "../store";

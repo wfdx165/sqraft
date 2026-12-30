@@ -4,8 +4,8 @@
  * - 启动后延迟 5 秒检查一次；运行期每 4 小时轮询一次，系统唤醒后补查；失败静默，只写日志。
  * - macOS：有新版本就后台下载 zip、校验 sha256，进入"已就绪"；
  *   退出时由 detached 脚本替换 `Sqraft.app`；就绪满 7 天提醒一次，永不强制重启。
- * - Windows：安装目录可写时同样下载校验、退出时静默安装；不可写（Program Files）退化为
- *   只提示并引导去官网下载页。
+ * - Windows：安装目录可写时同样下载校验；用户点「现在重启」后打开可见的 NSIS 安装器并退出，
+ *   由用户在向导里完成安装。不可写（Program Files）退化为只提示并引导去官网下载页。
  * - 开发态与其他平台：`mode: none`，连检查都不做。
  * - 不做 beta 通道、不做"跳过此版本"、不签名。
  *
@@ -15,20 +15,19 @@
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, shell } from "electron";
 import { basename, join } from "node:path";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { writeFileSync } from "node:fs";
 import { CHANNELS, type UpdateState } from "../../shared/ipc";
+import { setCloseCancelHandler } from "../close-guard";
 import { logApp } from "../mcp/log";
 import { patchUpdatePreferences, updatePreferences } from "../recent-state";
 import { isCheckBlocked, nextPollDelay, planForLatest, POLL_INTERVAL_MS, reminderDelay, shouldCheck } from "./decisions";
 import { downloadVerified } from "./download";
+import { createWindowsInstallFlow, type WindowsInstallFlow } from "./windows-install";
 import {
-  buildWindowsInstallScript,
   installPathsOf,
   parseFailedVersion,
   resolveInstallSupport,
   signingTeamOf,
   spawnInstallerSync,
-  spawnWindowsInstallerSync,
   updateArtifactPath,
   windowsInstallPathsOf,
   type InstallSupport,
@@ -82,6 +81,8 @@ let reminderTimer: ReturnType<typeof setTimeout> | null = null;
 /** 等待窗口失焦期间挂着的监听：重排时先摘掉，避免叠加成多次弹窗 */
 let reminderWait: (() => void) | null = null;
 let pollingStarted = false;
+/** Windows：点「现在重启」后的安装流程（普通退出不触发，由 installOnQuit 注册） */
+let windowsInstallFlow: WindowsInstallFlow | null = null;
 
 function publish(patch: Partial<UpdateState>): UpdateState {
   state = { ...state, ...patch };
@@ -316,6 +317,7 @@ export async function checkForUpdates(
 export function restartToInstall(): void {
   if (state.phase !== "ready") return;
   logApp("info", "update: restart requested", { version: state.latestVersion });
+  if (process.platform === "win32") windowsInstallFlow?.request();
   app.quit();
 }
 
@@ -379,44 +381,56 @@ function showReminder(version: string): void {
     });
 }
 
-/** 回滚回执：只提示一次，状态已经在 reconcile 里清干净了。 */
-function showRollbackNotice(message: string): void {
+/** 安装失败 / 回滚回执：只提示一次，状态已经在 reconcile 里清干净了。 */
+function showUpdateFailureNotice(message: string, failedVersion: string): void {
   setTimeout(() => {
     void dialog.showMessageBox({
       type: "warning",
       buttons: [t("common.ok")],
       message,
-      detail: t("update.rollbackDetail", { version: app.getVersion(), path: join(updatesDir(), "install.log") }),
+      detail:
+        process.platform === "win32"
+          ? t("update.installFailedDetail", {
+              failed: failedVersion,
+              current: app.getVersion(),
+              path: join(updatesDir(), "install.log"),
+            })
+          : t("update.rollbackDetail", { version: app.getVersion(), path: join(updatesDir(), "install.log") }),
     });
   }, 1_500);
 }
 
-/** 退出时安装。必须同步落盘：`will-quit` 之后进程就没了。 */
+/** 退出时安装：Windows 仅响应用户的「现在重启」，macOS 沿用退出时替换。 */
 export function installOnQuit(): void {
+  if (process.platform === "win32") {
+    const flow = createWindowsInstallFlow({
+      readyVersion: () =>
+        state.phase === "ready" && support.mode === "install" && state.latestVersion
+          ? state.latestVersion
+          : null,
+      installerPath: (version) => windowsInstallPathsOf(app.getPath("userData"), version).installerPath,
+      open: (path) => shell.openPath(path),
+      quit: () => app.quit(),
+      onOpening: (version, path) => logApp("info", "update: opening windows installer", { version, path }),
+      onOpened: (version, path) => logApp("info", "update: windows installer opened", { version, path }),
+      onFailed: (version, path, error) => {
+        logApp("error", "update: windows installer open failed", { version, path, error });
+        void dialog.showMessageBox({
+          type: "warning",
+          buttons: [t("common.ok")],
+          message: t("update.openInstallerFailed", { error }),
+          detail: t("update.openInstallerFailedDetail", { path }),
+        });
+      },
+    });
+    windowsInstallFlow = flow;
+    setCloseCancelHandler(() => flow.cancel());
+    app.on("before-quit", (event) => flow.beforeQuit(event));
+  }
   app.on("will-quit", () => {
+    if (process.platform === "win32") return;
     if (state.phase !== "ready" || support.mode !== "install" || !state.latestVersion) return;
     try {
-      if (process.platform === "win32") {
-        if (!support.appPath) return;
-        const paths = windowsInstallPathsOf(app.getPath("userData"), state.latestVersion);
-        const script = buildWindowsInstallScript({
-          ...paths,
-          pid: process.pid,
-          version: state.latestVersion,
-          installDir: support.appPath,
-          appExe: process.execPath,
-        });
-        writeFileSync(paths.scriptPath, script, "utf8");
-        spawnWindowsInstallerSync({
-          ...paths,
-          pid: process.pid,
-          version: state.latestVersion,
-          installDir: support.appPath,
-          appExe: process.execPath,
-        });
-        logApp("info", "update: windows installer spawned", { version: state.latestVersion });
-        return;
-      }
       spawnInstallerSync({
         ...paths(),
         pid: process.pid,
@@ -479,6 +493,7 @@ export async function initUpdater(): Promise<void> {
     prefs: updatePreferences(),
     failedVersion: await readFailedVersion(),
     zipPresent: await zipPresent(),
+    platform: process.platform,
     now: Date.now(),
   });
   state = reconciled.state;
@@ -503,7 +518,10 @@ export async function initUpdater(): Promise<void> {
   }
   if (reconciled.clearFailure) await rm(paths().failedPath, { force: true }).catch(() => undefined);
   if (reconciled.prompt) {
-    showRollbackNotice(t(reconciled.prompt.key, reconciled.prompt.params));
+    showUpdateFailureNotice(
+      t(reconciled.prompt.key, reconciled.prompt.params),
+      reconciled.removeArtifactVersion ?? "",
+    );
   }
 
   logApp("info", "update: initialized", {

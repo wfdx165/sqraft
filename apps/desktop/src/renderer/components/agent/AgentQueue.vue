@@ -21,7 +21,9 @@ const emit = defineEmits<{
     </div>
     <div class="queue-items">
       <div v-for="item in queue" :key="item.id" class="queue-item">
-        <span class="queue-text">{{ item.text || t("ai.input.image") }}</span>
+        <span class="queue-text">{{
+          item.text || (item.files.length > 0 ? item.files.map((file) => file.name).join("、") : t("ai.input.image"))
+        }}</span>
         <span v-if="item.images.length > 0" class="queue-thumbs">
           <img v-for="image in item.images" :key="image.id" :src="image.dataUrl" :alt="image.name" />
         </span>

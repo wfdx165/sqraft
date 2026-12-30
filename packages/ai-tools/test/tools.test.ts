@@ -61,6 +61,19 @@ describe("工具清单的目标标签契约", () => {
     expect(schema.properties?.category?.enum).toEqual([...ICON_CATEGORY_IDS]);
   });
 
+  it("工具描述引导最小调用（tabId / 选区 / 截图 / 局部更新）", () => {
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const read = byName.get("read_document")!;
+    const tabDescription = (read.input_schema as { properties: { tabId: { description: string } } }).properties.tabId
+      .description;
+    expect(tabDescription).toContain("Active tab id");
+    expect(tabDescription).toContain("不必为此额外调用 app_state");
+    expect(byName.get("get_selection")!.description).toContain("不要重复调用");
+    expect(byName.get("update_node")!.description).toContain("只传需要修改的字段");
+    expect(byName.get("screenshot")!.description).toContain("不要为了自检再截图");
+    expect(byName.get("app_state")!.description).toContain("不必为了 tabId 调用本工具");
+  });
+
   it("requiresTabId 只对文档类工具为真，未知工具为假", () => {
     expect(requiresTabId("read_document")).toBe(true);
     expect(requiresTabId("create_node")).toBe(true);
